@@ -1,0 +1,19 @@
+# Cloudflare Pages 的 _headers（从**发布根目录**读 → 必须在 published/ 根层）
+#
+# ⚠️ 为什么只给 /sw.js 加这一条（第四轮审阅 F4）：
+#   实测线上响应头：
+#     /sw.js         → Cache-Control: public, max-age=14400, must-revalidate   （4 小时！）
+#     /manifest.json → Cache-Control: public, max-age=0, must-revalidate
+#     /              → Cache-Control: public, max-age=0, must-revalidate
+#   Pages 默认把 **.js 当静态资产**缓存 4 小时，而 Service Worker 的更新流程是
+#   「浏览器定期去重新拉 sw.js，比字节变了才换新」→
+#   CDN 缓存 4 小时意味着：**改完 sw.js 线上最坏要等 4~24 小时才生效**，
+#   而且什么时候生效**不可预测**（取决于 CDN 什么时候回源）。
+#   设计文档里 sw.js 的**唯一**升级手段是「改 VERSION 字符串」，
+#   如果连 VERSION 的新版本都要等半天才到客户端，那这个手段基本没用。
+#   → 显式给 /sw.js 定「每次回源重新验证」。
+#
+# ⚠️ **只写 /sw.js**：别的路径的缓存策略是 Pages 的默认（max-age=0），
+#   已经是「每次回源」，不要动 —— 动它等于给整站换缓存语义，风险不值当。
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate

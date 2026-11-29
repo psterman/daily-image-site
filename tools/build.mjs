@@ -2081,22 +2081,37 @@ async function main() {
   await copyPwaFiles(ROOT, publishedRoot, { publishedRoot, date });
 
   // ⚠️ **拷完立刻独立复核** —— 这是运行期的最后一道闸。
-  //    · 为什么用 resolvePublishedRoot() 重新算，而不复用 publishedRoot 变量：
-  //      有人把 publishedRoot 重绑到别处时，复用它就等于自欺（拷到哪儿就查哪儿，
-  //      永远「在」）。重新算一遍才是**独立**复核。
-  //    · 为什么必须有这道：静态护栏再强也只是「提前发现」，总有它看不见的写法
+  //    · 为什么要有这道：静态护栏再强也只是「提前发现」，总有它看不见的写法
   //      （别名导入、可选调用、作用域遮蔽……）。这道是「拷完就验」——
   //      拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上，**构建必须当场失败**。
-  const pwaRoot = resolvePublishedRoot();
+  //    · ⚠️ **这里必须自己算发布根，不能用 resolvePublishedRoot()**
+  //      （第五轮审阅 Important 1）：「独立复核」的意义就在于**不复用被复核的那个函数**。
+  //      复用的话，有人把 resolvePublishedRoot 改坏（比如让默认分支返回 published/assets）
+  //      → 拷贝去了子目录、复核也跟着去看子目录 → 复核永远说「在」→
+  //      **PWA 落在发布根之外也照样构建成功**（第五轮审阅端到端坐实过这个）。
+  //      → 自己算：有 --out 就是 path.resolve(args.out)，否则 ROOT/published。
+  //      有人改坏 resolvePublishedRoot → 拷到别处 → 这里算出来的真发布根上**没有**文件
+  //      → 构建当场失败。
+  const pwaRoot = args.out ? path.resolve(args.out) : path.join(ROOT, 'published');
   for (const f of PWA_FILES) {
     const p = path.join(pwaRoot, f.to);
     if (!existsSync(p)) {
       throw new Error(
         `PWA 文件没落在发布根层：${p}`
-        + '（拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上 —— 构建必须失败）',
+        + '（拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上 —— 构建必须失败）'
+        + `；而 resolvePublishedRoot() 给的是 ${resolvePublishedRoot()}（两者必须一致）`,
       );
     }
   }
+
+  // ⚠️ **Cloudflare Pages 的 _headers**（第四轮审阅 F4）——
+  //   它决定「哪些响应头由 Pages 加」，Pages **只从发布根目录读** → 必须落根层。
+  //   放日期目录里 = Pages 读不到 = /sw.js 继续被 CDN 缓存 4 小时
+  //   → 改完 sw.js 线上要等 4~24 小时才生效（SW 更新机制直接废掉）。
+  //   ⚠️ 这里**不走** PWA_FILES 那条通道 —— 那条通道的既有断言写死了「两个文件」，
+  //   改它会动到既有断言的标签（纪律：既有断言标签/条件/顺序一字不动）→
+  //   所以 _headers 单独拷，护栏另立一条断言盯它。
+  await fs.copyFile(path.join(ROOT, 'site', '_headers'), path.join(publishedRoot, '_headers'));
 
   // 留言板页面（静态外壳）。
   // 放在 published/board.html 而不是 published/board/index.html：

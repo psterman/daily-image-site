@@ -35,12 +35,19 @@ const TARGETS = {
   build: path.join(ROOT, 'tools', 'build.mjs'),
   tpl: path.join(ROOT, 'site', 'template.html'),
   app: path.join(ROOT, 'site', 'app.js'),
+  /* ⚠️ Cloudflare Pages 的 _headers（第四轮新增）—— 它决定 /sw.js 的缓存头，
+     放不对位置 = Pages 读不到 = sw.js 继续被 CDN 缓存 4 小时。 */
+  headers: path.join(ROOT, 'site', '_headers'),
   /* ⚠️ 护栏**自己**也是变异目标：
      · 删掉护栏里的一条断言 → 「清单对账」（断言 21）必须抓到；
      · 改坏登记表 → 对账也必须抓到。
      这两条守的是「护栏自己被改残了」这类洞 —— 自指盲区只能靠外部盯。 */
   guard: GUARD,
   guardLabels: path.join(ROOT, 'tools', 'pwa-guard-labels.mjs'),
+  /* ⚠️ 判据指纹表（第五轮新增）—— 它虽然不是变异目标，但**必须**进「跑前查脏」：
+     它被改了却没重新生成 → 护栏的对账会红 → 那是**该红**（要你承认这次判据改动）。
+     不进 TARGETS 的话，跑批发现不了「改了指纹表但没改判据」这种反向不一致。 */
+  guardCriteria: path.join(ROOT, 'tools', 'pwa-guard-criteria.mjs'),
 };
 /* ⚠️ **二进制目标**单独一份：PNG 不能按 utf8 文本读写（decode 会丢字节 → 还原不回去），
  *    也不能用文本锚点替换（要换的是**整张图**）。
@@ -166,7 +173,10 @@ const MUTANTS = [
   },
   {
     id: 'M16', file: 'app', name: 'site/app.js 里不注册 Service Worker 了（装得上但没有缓存/离线，线上没有任何报错）',
-    from: "    navigator.serviceWorker.register('/sw.js').catch(() => {});",
+    /* ⚠️ 这串**必须跟上 app.js 的真实形态**：第四轮给注册失败加了 console.warn，
+     *    那行从「一行」变成「两行」→ 这里不跟着改，变异就**落不了地**
+     *    （套件会报「变异没落地」，那是红，不是绿）。 */
+    from: "    navigator.serviceWorker.register('/sw.js')\n      .catch((err) => { console.warn('[pwa] Service Worker 注册失败：', err); });",
     to: '    // 变异：不注册 Service Worker 了',
     expectFail: ['15 site/app.js 用绝对路径 /sw.js 注册了 Service Worker'],
     expectGreen: ['12 拷贝通道真跑一次', '14 sw.js 行为级', '8 sw.js 认得出哈希命名的 app.js/css'],
@@ -394,6 +404,50 @@ const MUTANTS = [
     to: '  await mycopyPwaFiles(ROOT, publishedRoot, { publishedRoot, date });',
     expectFail: ['10 build.mjs 里有真实的 copyPwaFiles 调用点'],
     expectGreen: ['12 拷贝通道真跑一次', '14 sw.js 行为级'],
+  },
+  /* ── 第四轮（2026-11-29 全分支审阅）新增的 3 组 ───────────────────── */
+  {
+    id: 'M44', file: 'headers', name: '【CDN 缓存专项】_headers 里的 /sw.js 规则被删了（Pages 默认缓存 .js 四小时 → 改完 sw.js 线上要等半天才生效）',
+    from: '/sw.js\n  Cache-Control: public, max-age=0, must-revalidate\n',
+    to: '（变异：/sw.js 的规则被删了）\n',
+    expectFail: ['22 site/_headers 存在且给 /sw.js 定「每次回源」'],
+    expectGreen: ['12 拷贝通道真跑一次', '14 sw.js 行为级', '15 site/app.js 用绝对路径 /sw.js 注册了 Service Worker'],
+  },
+  {
+    id: 'M45', file: 'app', name: '【可观测性专项】SW 注册失败的 console.warn 被删了（静默 ≠ 不可观测：注册不上时页面一声不吭）',
+    from: "      .catch((err) => { console.warn('[pwa] Service Worker 注册失败：', err); });",
+    to: '      .catch(() => {});',
+    expectFail: ['23 site/app.js 的 SW 注册失败会打 console.warn'],
+    expectGreen: ['15 site/app.js 用绝对路径 /sw.js 注册了 Service Worker', '12 拷贝通道真跑一次', '14 sw.js 行为级'],
+  },
+  {
+    id: 'M46', file: 'sw', name: '【越权专项】activate 改回「同源的全部缓存一律删掉」（会顺手删掉同源别的应用的缓存）',
+    from: '    const keys = await caches.keys();\n    await Promise.all(\n      keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k)),\n    );',
+    to: '    const keys = await caches.keys();\n    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));',
+    expectFail: ['24 sw.js 的 activate 只清自己前缀的缓存'],
+    expectGreen: ['14 sw.js 行为级', '7 sw.js 对 /img/ 只有「不处理」', '13 sw.js 的 /assets/ 走前缀规则'],
+  },
+  /* ── 第五轮（2026-11-29 两份独立审阅）新增的 3 组 ───────────────────── */
+  {
+    id: 'M47', file: 'guard', name: '【护栏自指专项】把断言 18 的**判据**改成恒真（标签一个字没动 → 以前对账照样过 → 护栏全绿而它什么都不验了）',
+    from: '  targetInfo.calls.length > 0\n    && targetInfo.publishRoot !== null\n',
+    to: '  true\n    && targetInfo.publishRoot !== null\n',
+    expectFail: ['21 断言清单对账'],
+    expectGreen: ['18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根', '12 拷贝通道真跑一次', '14 sw.js 行为级'],
+  },
+  {
+    id: 'M48', file: 'build', name: '【独立性专项】运行期复核改回复用 resolvePublishedRoot()（被复核的函数被改坏时，复核会跟着一起错 → 永远说「在」）',
+    from: "  const pwaRoot = args.out ? path.resolve(args.out) : path.join(ROOT, 'published');",
+    to: '  const pwaRoot = resolvePublishedRoot();',
+    expectFail: ['25 build.mjs 的运行期复核独立算发布根'],
+    expectGreen: ['18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根', '12 拷贝通道真跑一次', '14 sw.js 行为级'],
+  },
+  {
+    id: 'M49', file: 'build', name: '【写法专项】resolvePublishedRoot 换成**另一种写法**（加了参数）且默认分支被改坏 —— 分析器必须按**语法**找，不能按字面量找（按字面量找时它会套一个伪造实现顶上 → 判据恒真 → 假绿）',
+    from: 'function resolvePublishedRoot() {\n  return args.out ? path.resolve(args.out) : path.join(ROOT, \'published\');\n}',
+    to: 'function resolvePublishedRoot(cfg = {}) {\n  return args.out ? path.resolve(args.out) : path.join(ROOT, \'published\', \'assets\');\n}',
+    expectFail: ['18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根'],
+    expectGreen: ['12 拷贝通道真跑一次', '14 sw.js 行为级', '10 build.mjs 里有真实的 copyPwaFiles 调用点'],
   },
 ];
 

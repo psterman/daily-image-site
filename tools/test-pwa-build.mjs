@@ -25,7 +25,7 @@
  *      ⚠️ ③ 防的是「有人把那道运行期复核删了 / 把 ctx 也改成假的」——删了就没人再兜底了。
  *
  * ⚠️ 慢：一次构建约 **60 秒**（要走完整个流水线，拷贝那一步在最后）。
- *    所以它是**独立套件**，不进变异套件（35 组 × 60 秒 = 35 分钟，没人等得了）。
+ *    所以它是**独立套件**，不进变异套件（49 组 × 60 秒 = 49 分钟，没人等得了）。
  *
  * ⚠️ 构建用 `--out <系统临时目录>` + `--no-rss` + `--no-convert`：
  *    · `--out` → 产物落临时目录，**不碰工程里的 published/**（部署面）；
@@ -35,7 +35,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
@@ -48,6 +48,52 @@ let fail = 0;
 function check(name, cond, extra) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
   else { fail++; console.log('  ✗ ' + name + (extra !== undefined ? '  -> ' + JSON.stringify(extra) : '')); }
+}
+
+/* ── 开工前：tools/build.mjs 必须与 git HEAD **逐字**一致 ────────────
+ *
+ * ⚠️ **为什么这道必须有**（第四轮审阅 F2，本套件自己踩到过）：
+ *   这套件会**原地篡改** tools/build.mjs 再还原。
+ *   如果上一次被**硬杀**（taskkill /F / 关控制台 / 断电 / 被宿主中断），
+ *   `process.on('exit')` 的还原**不会执行** → build.mjs 留在**变异态**。
+ *   那时如果还从**工作区**读基线（`origBuild` = 工作区内容），
+ *   就会把**变异态当成基线** → 还原永远写回变异态 →
+ *   ②③「构建必须失败」从此**恒绿**（假绿），而且仓库被**静默污染**。
+ *   —— 审阅时实测踩到：后台构建被硬杀后 build.mjs 真的留在变异态。
+ *
+ * → 所以开工前先验干净；不干净就 **exit 1 拒跑**：
+ *   **宁可不跑，也不能假绿**（跑了会给出「通过」的假象）。
+ *
+ * 手法与 tools/test-pwa-mutate.mjs 的前置检查一致：**跟 git HEAD 比**。
+ * ⚠️ 比对前**归一化换行**：本仓 core.autocrlf=true，git 里存 LF，工作区可能是 CRLF。
+ */
+const BUILD_REL = 'tools/build.mjs';
+const normText = (s) => s.replace(/\r\n/g, '\n');
+let headBuild = null;
+try {
+  headBuild = normText(execFileSync('git', ['-C', ROOT, 'show', `HEAD:${BUILD_REL}`],
+    { encoding: 'utf8', maxBuffer: 1 << 26 }));
+} catch {
+  console.log('  · 跳过：读不到 git HEAD 的 ' + BUILD_REL + '（这里不是 git 仓？）');
+  console.log('\n通过 0 / 失败 0（跳过）');
+  process.exit(2);   // ⚠️ 跳过 = exit 2（跑批约定：跳过不算通过）
+}
+let nowBuild = null;
+try {
+  nowBuild = normText(fs.readFileSync(BUILD, 'utf8'));
+} catch (err) {
+  console.log(`  ✗ ${BUILD_REL} 读不到：${String((err && err.code) || err)}`);
+  console.log('     —— 上一次可能被硬杀（taskkill /F / 关控制台 / 断电）停在了半路。');
+  console.log('     先跑：git checkout -- ' + BUILD_REL);
+  process.exit(1);
+}
+if (nowBuild !== headBuild) {
+  console.log(`  ✗ ${BUILD_REL} 与 git HEAD 不一致（工作区是脏的）`);
+  console.log('     —— 上一次可能被硬杀（taskkill /F / 关控制台 / 断电）留下了变异态的 build.mjs。');
+  console.log('     ⚠️ 若不清就继续跑：这套件会把**脏内容当成基线**，还原永远写回脏内容 →');
+  console.log('        ②③「构建必须失败」从此恒绿（**假绿**），而且仓库被静默污染。');
+  console.log('     先跑：git checkout -- ' + BUILD_REL);
+  process.exit(1);
 }
 
 /* ── 找一个可用的期号（published/<日期>/ 是构建的源目录）────────────── */
@@ -64,7 +110,12 @@ const DATE = pickDate();
 if (!DATE) {
   console.log('  · 跳过：工程里没有 published/<日期>/ 源目录（构建跑不起来）');
   console.log('\n通过 0 / 失败 0（跳过）');
-  process.exit(0);
+  /* ⚠️ **跳过必须 exit 2**（第五轮审阅 Important 2）：
+   *   跑批的约定是「exit 2 = 显式跳过，**不算通过**」（tools/run-all-tests.mjs）。
+   *   原来这里 exit 0 → 跑批把它记成「OK / 绿」→
+   *   **一条断言都没跑**却显示全绿（公开副本就是这种情况：它的 published/ 没有日期目录）。
+   *   → 跳过就明说跳过，别混进「绿」里。 */
+  process.exit(2);
 }
 
 /* ── 跑一次真构建 ──────────────────────────────────────────────── */
@@ -119,6 +170,22 @@ check('① 真构建成功，且 manifest.json / sw.js 落在**产物根层**',
     tail: b1.text.split(/\r?\n/).filter((l) => /Error|错误|失败/.test(l)).slice(-2).join(' | ').slice(0, 200),
   });
 
+/* ── ⑤ Cloudflare Pages 的 _headers 也要落在产物根层（第四轮审阅 F4）────
+ *
+ * ⚠️ Pages **只从发布根目录**读 _headers → 放日期目录里 = Pages 读不到 =
+ *    /sw.js 继续被 CDN 缓存 4 小时 → 改完 sw.js 线上要等 4~24 小时才生效。
+ *    这是**行为层**才能验的（静态层只能验「构建代码里有没有那行 copyFile」）。
+ */
+{
+  const h5 = path.join(b1.out, '_headers');
+  let srcHeaders = '';
+  try { srcHeaders = fs.readFileSync(path.join(ROOT, 'site', '_headers'), 'utf8'); } catch { /* 读不到就判红 */ }
+  const got = fs.existsSync(h5) ? fs.readFileSync(h5, 'utf8') : null;
+  check('⑤ _headers 也落在产物根层（Pages 只从发布根读它，放日期目录里等于没放）',
+    got !== null && got.trim() === srcHeaders.trim(),
+    { exists: got !== null, exit: b1.code });
+}
+
 /* ── ② 拷贝目标改成子目录 → 构建必须失败（拷贝通道自己挡掉）───────── */
 {
   const r = withMutatedBuild(
@@ -140,7 +207,7 @@ check('① 真构建成功，且 manifest.json / sw.js 落在**产物根层**',
     '  await copyPwaFiles(ROOT, path.join(publishedRoot, "assets"), { publishedRoot: path.join(publishedRoot, "assets"), date });',
     () => runBuild('bad2'),
   );
-  check('③ 连 ctx 一起撒谎时，**运行期复核必须挡掉**（拷完立刻用 resolvePublishedRoot() 独立复核落点）',
+  check('③ 连 ctx 一起撒谎时，**运行期复核必须挡掉**（拷完立刻独立算出发布根再复核落点，不复用 resolvePublishedRoot）',
     !r.mutErr && r.code !== 0 && /PWA 文件没落在发布根层/.test(r.text),
     {
       mutErr: r.mutErr,

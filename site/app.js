@@ -2110,9 +2110,17 @@
  * 失败静默：装不上不影响正常浏览（老浏览器、微信 X5、不支持的环境一律吞掉）。
  * 用绝对路径 /sw.js → 作用域是整个站点根。
  *   （app.js 本身在 /<日期>/app.<hash>.js，用相对路径只会覆盖那个日期目录。）
+ *
+ * ⚠️ **静默 ≠ 不可观测**（第四轮审阅 F3）：
+ *   原来 `.catch(() => {})` 把失败**完全吞掉** → 万一 /sw.js 没部署上、
+ *   被中间件拦了、或注册抛错，**页面上没有任何迹象，控制台也一声不吭**，
+ *   唯一症状是「装不上 PWA」，排查时完全瞎。
+ *   → 失败时**打一行 console.warn**：对用户零影响（页面照常），
+ *     但排障时一眼能看出「SW 注册失败」还是「注册了但没生效」。
  */
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js')
+      .catch((err) => { console.warn('[pwa] Service Worker 注册失败：', err); });
   });
 }

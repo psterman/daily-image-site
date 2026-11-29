@@ -12,7 +12,12 @@
 
 /* ⚠️ 策略一变必须改这个版本号：旧缓存会在 activate 时被自动清掉。 */
 const VERSION = 'v1';
-const CACHE = `daily-image-site-pwa-${VERSION}`;
+/* ⚠️ **缓存名前缀**：activate 时只清**自己前缀**的旧版本缓存，
+ *    不能「同源的全部缓存一律删掉」——
+ *    同一个源上以后若挂了别的应用（别的 SW / 别的库），那种写法会把**人家的缓存也删了**。
+ *    前缀一分开就只清自己的。 */
+const CACHE_PREFIX = 'daily-image-site-pwa-';
+const CACHE = `${CACHE_PREFIX}${VERSION}`;
 
 /* 预缓存：站点级静态资源。刻意**不含** '/' —— 根页每天指向新一期，离线回落交给运行时缓存。 */
 const PRECACHE = [
@@ -48,8 +53,16 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    /* ⚠️ **只清自己前缀的旧版本缓存**（第四轮审阅 F5）：
+     *    原来写的是「同源的全部缓存一律删掉，只留自己那个」→
+     *    同一个源上以后挂了别的应用（别的 SW / 别的库）时，
+     *    **人家的缓存会被我们顺手删掉** —— 越权。
+     *    改成按前缀筛：自己的旧版本照清（VERSION 升级时照样清得掉），
+     *    别人的一律不碰。 */
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    await Promise.all(
+      keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k)),
+    );
     await self.clients.claim();
   })());
 });

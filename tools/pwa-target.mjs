@@ -433,6 +433,104 @@ function bindingSitesInScope(src, name, scope) {
 }
 
 /**
+ * 从护栏源码里抽出**每条 check() 的标签与判据文本**。
+ *
+ * ⚠️ 为什么需要（第五轮审阅 Important 3 · m7「判据可被改成 true」）：
+ *   以前对账只核**标签** —— 把某条断言的**判据**改成恒真（`cond || true`），
+ *   标签一个字没动 → 对账照样过 → 护栏全绿而它**什么都不验了**。
+ *   审阅实测：把断言 18+19 的判据改成恒真 + build.mjs 目标改子目录
+ *   → **通过 24 / 失败 0**（假绿）。
+ * → 所以对账要连**判据**一起核：登记表登记每条判据的指纹（sha256），
+ *   护栏运行时现算一遍 → 对不上就是「判据被改过」。
+ *
+ * @param {string} src 护栏源码
+ * @returns {{label: string, criterion: string}[]}
+ */
+export function extractCriteria(src) {
+  const mask = maskNonCode(src);
+  const out = [];
+  const re = /(?<![\w$.])check\s*\(/g;
+  let m;
+  while ((m = re.exec(mask))) {
+    const open = m.index + m[0].length - 1;      // '(' 的位置
+    let d = 0;
+    let end = -1;
+    for (let i = open; i < mask.length; i++) {
+      const c = mask[i];
+      if (c === '(') d++;
+      else if (c === ')') { d--; if (d === 0) { end = i; break; } }
+    }
+    if (end < 0) continue;
+    const args = splitTopLevelArgs(src.slice(open + 1, end));
+    if (args.length < 2) continue;
+    const label = String(args[0]).trim().replace(/^['"`]/, '').replace(/['"`]$/, '');
+    out.push({ label, criterion: String(args[1]).trim() });
+  }
+  return out;
+}
+
+/**
+ * 在源码里**语义地**找出某个函数的定义原文（顶层 `function` 声明 或 `const/let/var = 箭头函数`）。
+ *
+ * ⚠️ **为什么要语义地找**（第五轮审阅 Important 1）：
+ *   原来用的是 `src.lastIndexOf('function resolvePublishedRoot()')` —— **字面量**匹配：
+ *     · `function resolvePublishedRoot(cfg = {})` → 认不出
+ *     · `const resolvePublishedRoot = (a) => {…}` → 认不出
+ *     · 加个空格 / 换成 generator / 搬到别的模块 → 都认不出
+ *   审阅实测 8 种语义等价写法里 **6 种**失效。
+ *   而认不出时的**兜底更致命**：套一个**伪造实现**
+ *   `function resolvePublishedRoot() { return path.join(ROOT, "published"); }`
+ *   → 「默认发布根必须 = ROOT/published」这条判据**恒真** → **假绿**。
+ *
+ * → 所以：① 遮罩后按**语法**找（注释/字符串里的不算）② 认不出就**如实说认不出**，
+ *   由调用方判红，**绝不兜底成假的**。
+ *
+ * @param {string} src 源码
+ * @param {string} name 函数名
+ * @returns {string|null} 函数的原文；找不到返回 null
+ */
+export function findFunctionSource(src, name) {
+  const mask = maskNonCode(src);
+  const cands = [];
+  const push = (declStart, braceAt) => {
+    const end = matchBrace(mask, braceAt);
+    if (end > 0) cands.push({ start: declStart, end });
+  };
+  /* (a) function 声明：function NAME(...) { … } */
+  const fnRe = new RegExp(
+    '(?<![\\w$.])(?:export\\s+)?(?:async\\s+)?function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{', 'g');
+  let m;
+  while ((m = fnRe.exec(mask))) {
+    const braceAt = mask.indexOf('{', m.index);
+    if (braceAt >= 0) push(m.index, braceAt);
+  }
+  /* (b) const/let/var = 箭头函数（块体）：const NAME = (…) => { … } */
+  const arrowRe = new RegExp(
+    '(?<![\\w$.])(?:export\\s+)?(?:const|let|var)\\s+' + name
+    + '\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|[A-Za-z0-9_$]+)\\s*=>\\s*\\{', 'g');
+  while ((m = arrowRe.exec(mask))) {
+    const braceAt = mask.indexOf('{', m.index);
+    if (braceAt >= 0) push(m.index, braceAt);
+  }
+  if (!cands.length) return null;
+  /* ⚠️ **最后一个声明赢**（JS 语义：同名 function 声明后者覆盖前者） */
+  cands.sort((a, b) => a.start - b.start);
+  const pick = cands[cands.length - 1];
+  return src.slice(pick.start, pick.end + 1);
+}
+
+/** 括号配平：返回与 mask[openAt] 那个 '{' 配对的 '}' 的下标；配不上返回 -1。 */
+function matchBrace(mask, openAt) {
+  let d = 0;
+  for (let i = openAt; i < mask.length; i++) {
+    const c = mask[i];
+    if (c === '{') d++;
+    else if (c === '}') { d--; if (d === 0) return i; }
+  }
+  return -1;
+}
+
+/**
  * 按 build.mjs 的**真实代码**搭一个求值沙箱。
  *
  * 注入的是：
@@ -445,12 +543,13 @@ function bindingSitesInScope(src, name, scope) {
  *    （main() 里那处才是拷贝调用点所在作用域）。有人只改其中一处 →
  *    两个值不一致 → 判红（这正是「把 publishedRoot 重绑到子目录」那种绕过的克星）。
  * ⚠️ **最后一个声明赢**：JS 里同名 `function` 声明是最后一个覆盖前面的。
+ * ⚠️ **认不出 resolvePublishedRoot 就如实报认不出**（第五轮审阅 Important 1）——
+ *    以前是套一个**伪造实现**顶上去 → 「默认发布根必须 = ROOT/published」**恒真** → 假绿。
+ *    现在：fnFound=false → 调用方判红（**「无法验证」不等于「通过」**）。
  */
 export function makeBuildSandbox(src, opts) {
-  const fnIdx = src.lastIndexOf('function resolvePublishedRoot()');
-  const fnSrc = fnIdx >= 0
-    ? src.slice(fnIdx, src.indexOf('\n}', fnIdx) + 2)
-    : 'function resolvePublishedRoot() { return path.join(ROOT, "published"); }';
+  const fnSrc = findFunctionSource(src, 'resolvePublishedRoot');
+  const fnFound = fnSrc !== null;
 
   const sandbox = {
     path,
@@ -461,7 +560,16 @@ export function makeBuildSandbox(src, opts) {
     console: { log() {}, warn() {}, error() {} },
   };
   vm.createContext(sandbox);
-  vm.runInContext(fnSrc, sandbox);
+  let fnErr = null;
+  if (fnFound) {
+    try {
+      vm.runInContext(fnSrc, sandbox);
+    } catch (err) {
+      fnErr = String((err && err.message) || err);
+    }
+  } else {
+    fnErr = '在 build.mjs 里找不到 resolvePublishedRoot 的定义（可能改了写法或搬到别的模块）';
+  }
 
   let bindErr = null;
   const bindValues = [];
@@ -479,7 +587,7 @@ export function makeBuildSandbox(src, opts) {
       bindErr = 'publishedRoot 的多个绑定值不一致：' + uniq.join(' | ');
     }
   }
-  return { sandbox, bindErr, bindValues };
+  return { sandbox, bindErr, bindValues, fnFound, fnErr };
 }
 
 /**
@@ -504,7 +612,7 @@ export function analyzeCopyTarget(buildSrc, opts) {
   ];
   const perMode = [];
   for (const m of modes) {
-    const { sandbox, bindErr, bindValues } = makeBuildSandbox(buildSrc, {
+    const { sandbox, bindErr, bindValues, fnFound, fnErr } = makeBuildSandbox(buildSrc, {
       rootDir: opts.rootDir,
       outDir: m.outDir,
       date: opts.date,
@@ -536,7 +644,7 @@ export function analyzeCopyTarget(buildSrc, opts) {
           : null,
       };
     });
-    perMode.push({ label: m.label, sandbox, bindErr, bindValues, publishRoot, publishRootErr, calls });
+    perMode.push({ label: m.label, sandbox, bindErr, bindValues, fnFound, fnErr, publishRoot, publishRootErr, calls });
   }
 
   const primary = perMode[0];
@@ -562,11 +670,19 @@ export function analyzeCopyTarget(buildSrc, opts) {
     publishRootErr: primary.publishRootErr,
     bindErr: primary.bindErr,
     bindValues: primary.bindValues,
+    /* ⚠️ **认不出 resolvePublishedRoot 就如实报出来**（第五轮审阅 Important 1）：
+     *   以前是套一个伪造实现顶上去 → 「默认发布根」判据恒真 → 假绿。
+     *   现在认不出 → publishRoot 为 null、defaultRootOk 为 false → 判红。 */
+    fnFound: primary.fnFound,
+    fnErr: primary.fnErr,
     calls,
     defaultRoot,
     expectedDefault,
     defaultRootOk,
-    modes: perMode.map((m) => ({ label: m.label, publishRoot: m.publishRoot, publishRootErr: m.publishRootErr, bindErr: m.bindErr })),
+    modes: perMode.map((m) => ({
+      label: m.label, publishRoot: m.publishRoot, publishRootErr: m.publishRootErr,
+      bindErr: m.bindErr, fnFound: m.fnFound, fnErr: m.fnErr,
+    })),
     localNames: names,
     namespaces,
   };

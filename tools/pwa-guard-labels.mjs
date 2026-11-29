@@ -22,11 +22,29 @@
  *    它提醒你「登记表和护栏不同步了」，而不是默默放过）。
  */
 
+import crypto from 'node:crypto';
+import { EXPECTED_CRITERIA } from './pwa-guard-criteria.mjs';
+
+export { EXPECTED_CRITERIA };
+
 /**
  * 「清单对账」那一条自己的标签 —— 导出成常量，避免护栏里和这张表写成两份
  * （写成两份就会出现「表里有、护栏里没有」的对不上）。
  */
 export const RECONCILE_LABEL = '21 断言清单对账：跑过的断言与独立登记表逐条一致（防止某段被条件跳过 → 少跑却判绿）';
+
+/**
+ * 判据指纹的计算方式 —— **导出成函数**，避免护栏与这张表各写一份
+ * （写成两份就会出现「算得不一样」的对不上）。
+ *
+ * ⚠️ 归一化换行：git 里存 LF、工作区可能是 CRLF（本仓 core.autocrlf=true）
+ *    → 不归一化的话，Windows 上算出来的指纹跟别处不一样 → **假红**。
+ */
+export function criterionHash(criterion) {
+  return crypto.createHash('sha256')
+    .update(String(criterion).replace(/\r\n/g, '\n').trim(), 'utf8')
+    .digest('hex');
+}
 
 /**
  * 护栏应当跑出的**全部断言标签**（顺序 = 护栏里的执行顺序）。
@@ -57,6 +75,14 @@ export const EXPECTED_LABELS = [
   '18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不是日期目录、不是它的子目录）',
   '19 拷贝通道对着 build.mjs 的真实目标真跑一次：两个文件落在发布根层、内容逐字一致',
   '20 copyPwaFiles 拒绝日期目录及其子目录当目标（配错要响，不能静默把 PWA 拷进会被删掉的目录）',
+  /* ⚠️ **22~24 是第四轮（2026-11-29 审阅）后加的、25 是第五轮加的**，编号故意跳在 21 前面 ——
+   *    「21 断言清单对账」必须**最后**跑（它要数前面所有条），
+   *    而它自己的标签是既有标签（**不许改**）→ 新的几条只能用 22/23/24/25。
+   *    执行顺序 = 这里的顺序（1..20 → 22 → 23 → 24 → 25 → 21）。 */
+  '22 site/_headers 存在且给 /sw.js 定「每次回源」+ 构建会把它拷到产物根层',
+  '23 site/app.js 的 SW 注册失败会打 console.warn（静默 ≠ 不可观测）',
+  '24 sw.js 的 activate 只清自己前缀的缓存（不越权删同源别的应用）',
+  '25 build.mjs 的运行期复核独立算发布根（不复用 resolvePublishedRoot，否则两者一起错）',
   RECONCILE_LABEL,
 ];
 
@@ -64,12 +90,17 @@ export const EXPECTED_LABELS = [
 export const EXPECTED_TOTAL_LINES = EXPECTED_LABELS.length;
 
 /**
- * 对账：实际跑过的标签 vs 登记表。
+ * 对账：实际跑过的标签 vs 登记表，**外加判据指纹**。
+ *
+ * ⚠️ **判据指纹这一段是第五轮加的**（Important 3 · m7「判据可被改成 true」）：
+ *   只核标签 → 把某条断言的**判据**改成恒真，标签一个字没动 → 对账照样过
+ *   → 护栏全绿而它什么都不验了。现在连判据一起核。
  *
  * @param {string[]} ranLabels 护栏运行时实际跑过的标签（按顺序）
- * @returns {{ok: boolean, missing: string[], extra: string[], dup: string[], why: string}}
+ * @param {{label: string, hash: string}[]} [ranCriteria] 实际跑过的判据指纹
+ * @returns {{ok: boolean, missing: string[], extra: string[], dup: string[], critBad: string[], critExtra: string[], why: string}}
  */
-export function reconcile(ranLabels) {
+export function reconcile(ranLabels, ranCriteria) {
   const ran = Array.isArray(ranLabels) ? ranLabels : [];
   const missing = EXPECTED_LABELS.filter((l) => !ran.includes(l));
   const extra = ran.filter((l) => !EXPECTED_LABELS.includes(l));
@@ -83,7 +114,26 @@ export function reconcile(ranLabels) {
   if (missing.length) parts.push('少跑了 ' + missing.length + ' 条：' + missing.join(' / '));
   if (extra.length) parts.push('多跑了 ' + extra.length + ' 条：' + extra.join(' / '));
   if (dup.length) parts.push('重复跑了 ' + dup.length + ' 条：' + [...new Set(dup)].join(' / '));
-  return { ok: parts.length === 0, missing, extra, dup: [...new Set(dup)], why: parts.join('；') };
+
+  /* 判据指纹对账：登记表登记了每条判据的 sha256 → 现算一遍比对 */
+  const critMap = new Map();
+  for (const c of (Array.isArray(ranCriteria) ? ranCriteria : [])) critMap.set(c.label, c.hash);
+  const critBad = [];
+  for (const label of Object.keys(EXPECTED_CRITERIA)) {
+    const got = critMap.get(label);
+    if (got === undefined) critBad.push(label + '（护栏里没找到这条断言）');
+    else if (got !== EXPECTED_CRITERIA[label]) critBad.push(label + '（判据被改过）');
+  }
+  const critExtra = [...critMap.keys()].filter((l) => !(l in EXPECTED_CRITERIA));
+  if (critBad.length) parts.push('判据对不上 ' + critBad.length + ' 条：' + critBad.join(' / '));
+  if (critExtra.length) parts.push('判据多了 ' + critExtra.length + ' 条：' + critExtra.join(' / '));
+
+  return {
+    ok: parts.length === 0,
+    missing, extra, dup: [...new Set(dup)],
+    critBad, critExtra,
+    why: parts.join('；'),
+  };
 }
 
 /**

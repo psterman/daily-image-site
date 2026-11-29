@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * PWA 最小可装版的护栏（24 条断言：23 条 check + 1 条「清单对账」）。
+ * PWA 最小可装版的护栏（28 条断言：27 条编号 + 1 条「清单对账」）。
  *
  * 为什么必须有：PWA 的东西**装不上不会报错** —— 图标不对、manifest 缺字段、
  * sw.js 没注册，用户只看到「添加到主屏幕」没反应或者图标是默认的，
@@ -38,6 +38,15 @@
  *   20  copyPwaFiles 拒绝日期目录**及其子目录**当目标（配错要响，不能静默把 PWA 拷进会被删掉的目录）
  *   21  **清单对账**：跑过的断言与独立登记表（tools/pwa-guard-labels.mjs）逐条一致
  *      —— 防止某段被条件跳过 → 少跑却判绿；也防止「加断言忘了改常数」造成假红
+ *      ⚠️ 第五轮起连**判据指纹**一起核（tools/pwa-guard-criteria.mjs）：
+ *         只核标签不够 —— 把某条断言的**判据**改成恒真（cond || true），标签一个字没动
+ *         → 对账照样过 → 护栏全绿而它**什么都不验了**（审阅实测 24/0 假绿）。
+ *   22  site/_headers 存在 + 给 /sw.js 定「每次回源」+ 构建会把它拷到**产物根层**
+ *      —— Pages 只从发布根读 _headers；放日期目录里 = 没放 → sw.js 继续被 CDN 缓存 4 小时
+ *   23  site/app.js 的 SW 注册失败会打 console.warn（静默 ≠ 不可观测）
+ *   24  sw.js 的 activate 只清**自己前缀**的缓存（不越权删同源别的应用的缓存）
+ *   25  build.mjs 的**运行期复核**独立算发布根（不复用 resolvePublishedRoot）
+ *      —— 复用的话两者会**一起错**，运行期这道闸等于没有
  *
  * ⚠️ 读源码前**先剥注释**（tools/strip-comments.mjs）：这个仓库的注释里
  *    就写着「/img/」「manifest」这些关键词，不剥会把说明书当成代码。
@@ -52,8 +61,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { copyPwaFiles, PWA_FILES } from './pwa-files.mjs';
 import { stripJsComments } from './strip-comments.mjs';
-import { analyzeCopyTarget } from './pwa-target.mjs';
-import { RECONCILE_LABEL, reconcile } from './pwa-guard-labels.mjs';
+import { analyzeCopyTarget, extractCriteria } from './pwa-target.mjs';
+import { RECONCILE_LABEL, reconcile, criterionHash } from './pwa-guard-labels.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -521,6 +530,11 @@ check('18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不�
     publishRootErr: targetInfo.publishRootErr,
     bindErr: targetInfo.bindErr,
     bindValues: targetInfo.bindValues,
+    /* ⚠️ 认不出 resolvePublishedRoot 时**要看得见**（第五轮审阅 Important 1）：
+     *   以前分析器会套一个**伪造实现**顶上去 → 判据恒真 → 假绿；
+     *   现在认不出就是认不出（判红），诊断里必须写清楚「为什么认不出」。 */
+    fnFound: targetInfo.fnFound,
+    fnErr: targetInfo.fnErr,
     localNames: targetInfo.localNames,
     namespaces: targetInfo.namespaces,
     modes: targetInfo.modes,
@@ -660,6 +674,75 @@ try { fs.rmSync(FAKE_PUB, { recursive: true, force: true }); } catch { /* 清不
 check('20 copyPwaFiles 拒绝日期目录及其子目录当目标（配错要响，不能静默把 PWA 拷进会被删掉的目录）',
   refuse.ok, refuse);
 
+/* ── 22：Cloudflare Pages 的 _headers（第四轮审阅 F4）────────────────────
+ *
+ * 为什么必须有：Pages 默认把 **.js 当静态资产缓存 4 小时**
+ *   （实测线上 /sw.js → `Cache-Control: public, max-age=14400, must-revalidate`，
+ *   而 /manifest.json 和 / 都是 `max-age=0`）。
+ *   而 SW 的更新机制是「浏览器定期重新拉 sw.js，比字节变了才换新」→
+ *   CDN 缓存 4 小时意味着**改完 sw.js 线上要等 4~24 小时才生效，且不可预测**。
+ *   设计文档里 sw.js 的**唯一**升级手段是「改 VERSION 字符串」——
+ *   连新版本都要等半天才到客户端，那这手段基本没用。
+ * → 用 Pages 的 _headers 文件显式给 /sw.js 定「每次回源重新验证」。
+ *
+ * ⚠️ _headers **只从发布根目录读** → 放日期目录里等于没放 → 构建必须拷到根层。
+ * ⚠️ 这条**不走** PWA_FILES 那条拷贝通道（那条的既有断言写死了「两个文件」），
+ *    所以构建里是单独一行 copyFile，这里也**另外**盯住它。
+ */
+let headersText = '';
+let headersExist = false;
+try {
+  headersText = read('site/_headers');
+  headersExist = true;
+} catch { headersExist = false; }
+const headersHasSwRule = /^ *\/sw\.js *$/m.test(headersText);
+const headersNoCache = /^ *Cache-Control: *(public, *max-age=0|no-cache)/im.test(headersText);
+const buildCopiesHeaders = /copyFile\( *path\.join\(ROOT, *'site', *'_headers'\)/.test(buildSrc);
+check('22 site/_headers 存在且给 /sw.js 定「每次回源」+ 构建会把它拷到产物根层',
+  headersExist && headersHasSwRule && headersNoCache && buildCopiesHeaders,
+  { headersExist, headersHasSwRule, headersNoCache, buildCopiesHeaders });
+
+/* ── 23：SW 注册失败要**打一行 warn**（静默 ≠ 不可观测）──────────────────
+ *
+ * 第四轮审阅 F3：原来 `.catch(() => {})` 把失败**完全吞掉** →
+ * 万一 /sw.js 没部署上、被中间件拦了、或注册抛错，
+ * **页面上一声不吭、控制台也一声不吭**，唯一症状是「装不上 PWA」，排查时完全瞎。
+ * → 失败时打一行 console.warn：对用户零影响（页面照常），
+ *   但排障时一眼能看出「注册失败」还是「注册了但没生效」。
+ */
+const swWarnOnFail = /serviceWorker\.register\([\s\S]{0,400}?\.catch\([\s\S]{0,400}?console\.warn/.test(appJs);
+check('23 site/app.js 的 SW 注册失败会打 console.warn（静默 ≠ 不可观测）',
+  swWarnOnFail, { swWarnOnFail });
+
+/* ── 24：sw.js 的 activate 只清**自己前缀**的缓存（不越权删同源别的应用）──
+ *
+ * 第四轮审阅 F5：原来写的是「同源的全部缓存一律删掉，只留自己那个」→
+ * 同一个源上以后挂了别的应用（别的 SW / 别的库）时，
+ * **人家的缓存会被我们顺手删掉** —— 越权，而且极难排查。
+ * → 改成按前缀筛：自己的旧版本照清（VERSION 升级时照样清得掉），别人的一律不碰。
+ */
+const swHasPrefix = /const CACHE_PREFIX *=/.test(sw);
+const swCleanupScoped = /keys\.filter\( *\(k\) *=> *k\.startsWith\(CACHE_PREFIX\)/.test(sw);
+const swCleanupNotGlobal = !/keys\.filter\( *\(k\) *=> *k *!== *CACHE *\)/.test(sw);
+check('24 sw.js 的 activate 只清自己前缀的缓存（不越权删同源别的应用）',
+  swHasPrefix && swCleanupScoped && swCleanupNotGlobal,
+  { swHasPrefix, swCleanupScoped, swCleanupNotGlobal });
+
+/* ── 25：build.mjs 的**运行期复核必须独立**算发布根 ─────────────────────
+ *
+ * 第五轮审阅 Important 1：运行期复核的意义是「**独立**复核」。
+ *   如果它跟被复核的函数用**同一个** resolvePublishedRoot() →
+ *   有人把那个函数改坏（默认分支返回 published/assets）→
+ *   拷贝去了子目录、复核也跟着去看子目录 → 复核永远说「在」→
+ *   **PWA 落在发布根之外也照样构建成功**（审阅端到端坐实过这个）。
+ * → 复核必须**自己算**发布根：有 --out 就是 path.resolve(args.out)，否则 ROOT/published。
+ */
+const runtimeGateIndependent = /const pwaRoot = args\.out \? path\.resolve\(args\.out\) : path\.join\(ROOT, 'published'\);/.test(buildSrc);
+const runtimeGateNotReuse = !/const pwaRoot = resolvePublishedRoot\(\);/.test(buildSrc);
+check('25 build.mjs 的运行期复核独立算发布根（不复用 resolvePublishedRoot，否则两者一起错）',
+  runtimeGateIndependent && runtimeGateNotReuse,
+  { runtimeGateIndependent, runtimeGateNotReuse });
+
 /* ── 21：断言清单对账（防止某段被条件跳过 → 少跑却判绿）──────────────
  *
  * 以前的洞：护栏最后一条是「跑满了预期的条数」，那个**常数写在护栏自己身上**。
@@ -667,9 +750,18 @@ check('20 copyPwaFiles 拒绝日期目录及其子目录当目标（配错要响
  *   ② 把这条断言自己删掉 → 没人再核对 → **自指盲区**。
  * → 登记表挪到独立文件（tools/pwa-guard-labels.mjs）：
  *   少跑 / 多跑 / 重复 → 这条变红，并说清是哪几条对不上。
- * ⚠️ check() 的实参在调用前求值 → 对账时要把**本条自己**也算进去。
+/* ⚠️ check() 的实参在调用前求值 → 对账时要把**本条自己**也算进去。
+ *
+ * ⚠️ **判据指纹**（第五轮审阅 Important 3 · m7）：
+ *   光核标签不够 —— 把某条断言的**判据**改成恒真，标签一个字没动 → 对账照样过
+ *   → 护栏全绿而它什么都不验了（审阅实测 24/0 假绿）。
+ *   → 这里把**本护栏源码**里每条 check() 的判据现算一遍指纹，交给对账一起核。
+ *   改了判据却没重新生成 tools/pwa-guard-criteria.mjs → 这条红（**该红**，不是误报：
+ *   它要的是「有意识地承认这次判据改动」）。
  */
-const rec = reconcile(ranLabels.concat([RECONCILE_LABEL]));
+const selfSrc = fs.readFileSync(path.join(__dirname, 'test-pwa.mjs'), 'utf8');
+const ranCriteria = extractCriteria(selfSrc).map((c) => ({ label: c.label, hash: criterionHash(c.criterion) }));
+const rec = reconcile(ranLabels.concat([RECONCILE_LABEL]), ranCriteria);
 check(RECONCILE_LABEL, rec.ok, rec);
 
 console.log('\n通过 ' + pass + ' / 失败 ' + fail);
