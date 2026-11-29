@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,7 @@ import { composeOgImage, ogImageUrl } from './build-og.mjs';
 import { buildFeedXml } from './build-feed.mjs';
 import { makeLqipDataUris } from './build-lqip.mjs';
 import { buildCards, cardRelPath } from './build-cards.mjs';
+import { copyPwaFiles, PWA_FILES } from './pwa-files.mjs';
 import { upstreamUrlFor } from './upstream-url.mjs';
 import {
   ROOT,
@@ -2071,6 +2073,31 @@ async function main() {
     assetCount++;
   }
 
+  // PWA：manifest 与 service worker 落在 published 根层 —— published/<日期>/ 每次构建
+  // 会被整目录删掉（fs.rm），放日期目录里等于每次都丢。
+  // ⚠️ 把真实的发布根和本次日期一起传进去 —— 拷贝通道据此精确判断「目标是不是
+  //    掉进了 <发布根>/<日期> 这棵会被删掉的子树」，而不是笼统地扫路径里的日期段
+  //    （那会误伤 --out 指定的目录）。
+  await copyPwaFiles(ROOT, publishedRoot, { publishedRoot, date });
+
+  // ⚠️ **拷完立刻独立复核** —— 这是运行期的最后一道闸。
+  //    · 为什么用 resolvePublishedRoot() 重新算，而不复用 publishedRoot 变量：
+  //      有人把 publishedRoot 重绑到别处时，复用它就等于自欺（拷到哪儿就查哪儿，
+  //      永远「在」）。重新算一遍才是**独立**复核。
+  //    · 为什么必须有这道：静态护栏再强也只是「提前发现」，总有它看不见的写法
+  //      （别名导入、可选调用、作用域遮蔽……）。这道是「拷完就验」——
+  //      拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上，**构建必须当场失败**。
+  const pwaRoot = resolvePublishedRoot();
+  for (const f of PWA_FILES) {
+    const p = path.join(pwaRoot, f.to);
+    if (!existsSync(p)) {
+      throw new Error(
+        `PWA 文件没落在发布根层：${p}`
+        + '（拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上 —— 构建必须失败）',
+      );
+    }
+  }
+
   // 留言板页面（静态外壳）。
   // 放在 published/board.html 而不是 published/board/index.html：
   // /board/ 这个路径归 functions/board/index.js 管（Pages 里 Function 优先于静态资源），
@@ -2334,7 +2361,9 @@ function buildIndexHtml(dates, title, siteUrl) {
      漏了它，读者从「全部日期」进来就没有订阅入口。 -->
 <link rel="alternate" type="application/rss+xml" title="${title} · 每日更新" href="/feed.xml">
 <link rel="icon" href="../assets/logo.jpg" type="image/jpeg">
-<link rel="apple-touch-icon" href="../assets/logo.jpg">
+<!-- PWA：manifest 用绝对路径 —— 归档页在 /archive/ 下，相对路径会指错 -->
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
 <style>
   html,body{background:#0b0b0f;color:#e8e8ee;-webkit-text-size-adjust:100%;text-size-adjust:100%}
   *{-webkit-tap-highlight-color:rgba(0,0,0,0)}

@@ -2105,3 +2105,14 @@
 
   loadSocial(DATA.date);
 })();
+
+/* ── PWA：注册 Service Worker ──────────────────────────────────
+ * 失败静默：装不上不影响正常浏览（老浏览器、微信 X5、不支持的环境一律吞掉）。
+ * 用绝对路径 /sw.js → 作用域是整个站点根。
+ *   （app.js 本身在 /<日期>/app.<hash>.js，用相对路径只会覆盖那个日期目录。）
+ */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

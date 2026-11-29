@@ -14,6 +14,9 @@
      靠这个标记确认拿到的确实是留言板页面，不是首页。 -->
 <meta name="board-page" content="1">
 <link rel="icon" href="/assets/logo.jpg" type="image/jpeg">
+<!-- PWA：manifest 用绝对路径 —— 留言板在 /board/ 下，相对路径会指错 -->
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <style>
   :root {
     --bg: #0b0b0f;

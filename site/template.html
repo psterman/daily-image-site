@@ -39,7 +39,10 @@
 <link rel="alternate" type="application/rss+xml" title="{{TITLE}} · 每日更新" href="/feed.xml">
 
 <link rel="icon" href="{{ASSET_BASE}}/logo.jpg" type="image/jpeg">
-<link rel="apple-touch-icon" href="{{ASSET_BASE}}/logo.jpg">
+<!-- PWA：manifest 用绝对路径 —— 根页与日期页深度不同，相对路径会指错 -->
+<link rel="manifest" href="/manifest.json">
+<!-- iOS 不读 manifest 里的 icons 数组，桌面图标必须单独给（要 PNG，JPEG 会被压糊） -->
+<link rel="apple-touch-icon" href="{{ASSET_BASE}}/apple-touch-icon.png">
 <style>
   /* 关键样式内联：微信 X5 解析外部 CSS 前先上色，避免白闪 */
   html,body{background:#0b0b0f;color:#e8e8ee}

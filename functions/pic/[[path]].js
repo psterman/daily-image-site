@@ -178,6 +178,7 @@ export function renderSharePage(opts) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0b0b0f">
+<link rel="manifest" href="/manifest.json">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="referrer" content="no-referrer">
 <!-- 唯一标记：护栏靠它确认拿到的确实是单图页，不是 ASSETS 回退出来的首页 -->
