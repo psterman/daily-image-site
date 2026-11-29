@@ -18,7 +18,6 @@
 
 /* eslint-disable */
 export const EXPECTED_CRITERIA = {
-  "name": "0ab2dd2f64c9fd4e4310cfbb82556f0596060583dec1a7ab2d178603c3eb61d0",
   "1 manifest.json 存在且能解析": "d202454f09eb1569eff48893dadd30061bd14f35be1d12c4830f12956ec1fcd4",
   "1b manifest 顶层是一个对象（不是 null / 数组 / 字符串）": "a1bb872ccd5ec5c9664f62494311507bc6b9a43653b48cdce854fea752c39be5",
   "2 manifest 的 display=standalone / start_url=/ / scope=/": "e6ef3612a740265ab70759c4d0b299b0a08216476040c9d6c05d1fa7e0c18ad7",
@@ -39,12 +38,13 @@ export const EXPECTED_CRITERIA = {
   "15 site/app.js 用绝对路径 /sw.js 注册了 Service Worker（相对路径只覆盖日期目录）": "eda443398d871c0a5d7677f8905fc18db4b2ffeabe61b276eb43ce66ac63544e",
   "16 三张 PNG 的实际像素尺寸正确（读 PNG 头：192 / 512 / 180）": "e1ffadbc55507ef1603c01c64c105b4860960cf47bdea481cb168a672fb8aa54",
   "17 manifest 声明的 icons.sizes 与文件实际像素一致（声明不算数）": "c12ff3384cec6d1d7134ac2642177df700b7551d87efb3818dde002eda3fb7bc",
-  "18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不是日期目录、不是它的子目录）": "82521f56d8b85c84437c105ab3c1869313a510127d5aaa53c0f9091152c63cea",
+  "18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不是日期目录、不是它的子目录）": "d02bc30c044143834a5cde2f150f48215e853d6311c5ff1b8baab6707bf12e0d",
   "19 拷贝通道对着 build.mjs 的真实目标真跑一次：两个文件落在发布根层、内容逐字一致": "a69ad3e446c607f590c6197aa37f437219d81baae6a35d80d7728f358b046e3b",
   "20 copyPwaFiles 拒绝日期目录及其子目录当目标（配错要响，不能静默把 PWA 拷进会被删掉的目录）": "9c8304aa26735deb040fdc1a75721c32e10e2f328a212dfcb6e3d705febc357c",
   "22 site/_headers 存在且给 /sw.js 定「每次回源」+ 构建会把它拷到产物根层": "eceb407e51b066a76ec1f2829b76b7f2040aed1d3bc7cf983a37611ca6cbf65c",
   "23 site/app.js 的 SW 注册失败会打 console.warn（静默 ≠ 不可观测）": "84416441065bf667ebe2ed42c5b16b1d4cac7100bfb42143cbc1b3d8e6c415bf",
   "24 sw.js 的 activate 只清自己前缀的缓存（不越权删同源别的应用）": "97b02ae5144ea3e58f9cd38eedcb190ea9406d19c17cff4e54edc8cb34fc2a96",
   "25 build.mjs 的运行期复核独立算发布根（不复用 resolvePublishedRoot，否则两者一起错）": "21d13a4a0e9d83bdf8899c7fb00c08e857115464a92715a1f7b66e5100d82553",
-  "RECONCILE_LABEL": "97a6810f8e988ac0a2f298e0b3bfc0d7afb01ce60f5dc28026e57af41f07e860",
+  "26 _headers 的拷贝目标是发布根（不是日期目录 —— Pages 只从发布根读它）": "0a192cbe61e8b3457c7e43f0613010c736becf5f36578a2bc16c5db2b0c77a4a",
+  "21 断言清单对账：跑过的断言与独立登记表逐条一致（防止某段被条件跳过 → 少跑却判绿）": "97a6810f8e988ac0a2f298e0b3bfc0d7afb01ce60f5dc28026e57af41f07e860",
 };

@@ -2099,7 +2099,8 @@ async function main() {
       throw new Error(
         `PWA 文件没落在发布根层：${p}`
         + '（拷错目录 = 浏览器 404 = PWA 静默失效、根本装不上 —— 构建必须失败）'
-        + `；而 resolvePublishedRoot() 给的是 ${resolvePublishedRoot()}（两者必须一致）`,
+        + `；参考：resolvePublishedRoot() 给的是 ${resolvePublishedRoot()}`
+        + '（两者一致 → 路径算对了但文件不在 = 拷贝没发生或被覆盖；两者不一致 → 发布根算错了）',
       );
     }
   }
@@ -2112,6 +2113,21 @@ async function main() {
   //   改它会动到既有断言的标签（纪律：既有断言标签/条件/顺序一字不动）→
   //   所以 _headers 单独拷，护栏另立一条断言盯它。
   await fs.copyFile(path.join(ROOT, 'site', '_headers'), path.join(publishedRoot, '_headers'));
+
+  // ⚠️ **_headers 也要过运行期这道闸**（第七轮审阅 Important 3）：
+  //   它落到日期目录里 = Pages **读不到**（Pages 只从发布根目录读 _headers）
+  //   → /sw.js 继续被 CDN 缓存 4 小时 → 第四轮 F4 想解决的问题原封不动地回来，
+  //     而且**线上零报错**（没人会想到去查 Pages 加的响应头）。
+  //   → 拷完立刻查它在不在**真正**的发布根层（用 pwaRoot，不用 publishedRoot ——
+  //     万一 publishedRoot 本身被重绑到别处，这里要能看出来）。
+  const headersOut = path.join(pwaRoot, '_headers');
+  if (!existsSync(headersOut)) {
+    throw new Error(
+      `_headers 没落在发布根层：${headersOut}`
+      + '（Pages 只从发布根目录读 _headers —— 放日期目录里等于没放'
+      + ' → /sw.js 继续被 CDN 缓存 4 小时 → 改完 sw.js 线上要等 4~24 小时才生效）',
+    );
+  }
 
   // 留言板页面（静态外壳）。
   // 放在 published/board.html 而不是 published/board/index.html：

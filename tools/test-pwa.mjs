@@ -47,6 +47,10 @@
  *   24  sw.js 的 activate 只清**自己前缀**的缓存（不越权删同源别的应用的缓存）
  *   25  build.mjs 的**运行期复核**独立算发布根（不复用 resolvePublishedRoot）
  *      —— 复用的话两者会**一起错**，运行期这道闸等于没有
+ *      —— **词法级**判定：先剥注释再按语法取 pwaRoot 的赋值表达式，断言它不调用 resolvePublishedRoot
+ *         （纯文本比对两头都错：注释诱饵 → 假绿；语义等价的 path.resolve → 假红）
+ *   26  `_headers` 的拷贝**目标**是发布根（不是日期目录 —— Pages 只从发布根读它）
+ *      —— 放日期目录里 = 没放 → /sw.js 继续被 CDN 缓存 4 小时（F4 的问题原封不动回来）
  *
  * ⚠️ 读源码前**先剥注释**（tools/strip-comments.mjs）：这个仓库的注释里
  *    就写着「/img/」「manifest」这些关键词，不剥会把说明书当成代码。
@@ -512,6 +516,15 @@ check('17 manifest 声明的 icons.sizes 与文件实际像素一致（声明不
  *   · 每个调用点的目标都必须 **=== 发布根**（不是日期目录、不是它的子目录）。
  */
 const badCalls = targetInfo.calls.filter((c) => !c.eq);
+/* ⚠️ **护栏自己算期望值**，不信分析器的自评标志（第七轮审阅 Important 1）：
+ *   分析器自己报 `defaultRootOk`（「默认发布根对不对」）—— 那个标志在**分析器内部**：
+ *   有人把 `const defaultRootOk = …` 改成 `= true`，再把 resolvePublishedRoot 的默认分支改坏
+ *   → 分析器报「一切正常」→ 护栏 28/0 全绿，而**默认发布根其实已经算错了**。
+ *   → 这里拿**护栏自己知道**的假沙箱根（FAKE_ROOT）算出期望值，
+ *     再和分析器**报出来的** publishRoot 比 —— 分析器骗不了自己。 */
+const defaultMode = (targetInfo.modes || []).find((m) => m.label === 'default');
+const expectedDefaultRoot = path.join(FAKE_ROOT, 'published');
+const defaultRootReportedOk = !!defaultMode && defaultMode.publishRoot === expectedDefaultRoot;
 /* ⚠️ **同名遮蔽**体检：目标是裸标识符时，它在**调用点所在作用域**内的每一个绑定
    都必须指向发布根。同一函数里有两个同名绑定、其中一个指向子目录 → 运行时可能命中它
    → 判红。（别的函数里的同名变量不在作用域内 → 不算，也不该算。） */
@@ -519,6 +532,7 @@ const shadowBad = targetInfo.calls.filter((c) => c.shadowRisk);
 check('18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不是日期目录、不是它的子目录）',
   targetInfo.calls.length > 0
     && targetInfo.publishRoot !== null
+    && defaultRootReportedOk
     && targetInfo.publishRootErr === null
     && targetInfo.bindErr === null
     && targetInfo.defaultRootOk
@@ -530,6 +544,10 @@ check('18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根（不�
     publishRootErr: targetInfo.publishRootErr,
     bindErr: targetInfo.bindErr,
     bindValues: targetInfo.bindValues,
+    /* ⚠️ 护栏自己算的期望值 vs 分析器报出来的值（不信分析器的自评标志） */
+    defaultRootReportedOk,
+    expectedDefaultRoot,
+    defaultModePublishRoot: defaultMode ? defaultMode.publishRoot : null,
     /* ⚠️ 认不出 resolvePublishedRoot 时**要看得见**（第五轮审阅 Important 1）：
      *   以前分析器会套一个**伪造实现**顶上去 → 判据恒真 → 假绿；
      *   现在认不出就是认不出（判红），诊断里必须写清楚「为什么认不出」。 */
@@ -737,11 +755,39 @@ check('24 sw.js 的 activate 只清自己前缀的缓存（不越权删同源别
  *   **PWA 落在发布根之外也照样构建成功**（审阅端到端坐实过这个）。
  * → 复核必须**自己算**发布根：有 --out 就是 path.resolve(args.out)，否则 ROOT/published。
  */
-const runtimeGateIndependent = /const pwaRoot = args\.out \? path\.resolve\(args\.out\) : path\.join\(ROOT, 'published'\);/.test(buildSrc);
-const runtimeGateNotReuse = !/const pwaRoot = resolvePublishedRoot\(\);/.test(buildSrc);
+/* ⚠️ **词法级**判定，**不能**用「原始文本正则」（第七轮审阅 Important 2 实测两头都错）：
+ *   · 假绿：把闸门改回 `resolvePublishedRoot ()`（多个空格），再在**注释**里放一份「独立版」原文
+ *     → 纯文本比对照样命中注释 → 护栏 28/0 全绿，而闸门其实已经跟被复核的函数绑死了
+ *     （闸门跟着一起错 → PWA 落在发布根之外也照样构建成功）。
+ *   · 假红：把 `path.join(ROOT, 'published')` 换成语义等价的 `path.resolve(ROOT, 'published')`
+ *     → 纯文本比对判红 —— 而套件自己写着「合法重构不能判假红」。
+ *   → 做法：先**剥注释**（字符串保留），再**按语法**取出 pwaRoot 的赋值表达式，
+ *     断言这个表达式**不调用** resolvePublishedRoot（有没有空格、有没有换行都不管）。 */
+const buildNoComments = stripJsComments(buildSrc);
+const pwaRootAssign = /\bconst\s+pwaRoot\s*=\s*([\s\S]*?);/.exec(buildNoComments);
+const runtimeGateFound = !!pwaRootAssign;
+const runtimeGateExpr = runtimeGateFound ? pwaRootAssign[1].trim() : '';
+const runtimeGateIndependent = runtimeGateFound && !/resolvePublishedRoot\s*\(/.test(runtimeGateExpr);
+const runtimeGateNotReuse = !/\bconst\s+pwaRoot\s*=\s*resolvePublishedRoot\s*\(/.test(buildNoComments);
 check('25 build.mjs 的运行期复核独立算发布根（不复用 resolvePublishedRoot，否则两者一起错）',
   runtimeGateIndependent && runtimeGateNotReuse,
-  { runtimeGateIndependent, runtimeGateNotReuse });
+  { runtimeGateFound, runtimeGateExpr: runtimeGateExpr.slice(0, 120), runtimeGateNotReuse });
+
+/* ── 26：`_headers` 的拷贝**目标**必须是发布根（第七轮审阅 Important 3）────────
+ *
+ * 原来的断言 22 只验「源码里有这行 copyFile」→ 把**目标**改成日期目录也照样绿：
+ *   await fs.copyFile(path.join(ROOT, 'site', '_headers'), path.join(publishedRoot, date, '_headers'));
+ * → `_headers` 落到日期目录 = Pages 读不到（它**只从发布根读**）→ /sw.js 继续被 CDN 缓存 4 小时
+ *   → **第四轮 F4 想解决的问题原封不动地回来**，而且线上零报错。
+ *   当时只有慢速的行为层套件能抓到（不在变异套件里、还不能在母本跑）→ 实际防护很薄。
+ * → 这条**独立成新断言**（不动既有断言 22 的标签与判据）。
+ */
+const headersCopyCall = /copyFile\(\s*path\.join\(\s*ROOT\s*,\s*'site'\s*,\s*'_headers'\s*\)\s*,\s*([\s\S]*?)\)\s*;/.exec(buildNoComments);
+const headersCopyTarget = headersCopyCall ? headersCopyCall[1].trim() : '';
+const headersTargetIsRoot = /^path\.join\(\s*publishedRoot\s*,\s*'_headers'\s*\)$/.test(headersCopyTarget);
+check('26 _headers 的拷贝目标是发布根（不是日期目录 —— Pages 只从发布根读它）',
+  !!headersCopyCall && headersTargetIsRoot,
+  { found: !!headersCopyCall, target: headersCopyTarget.slice(0, 120), headersTargetIsRoot });
 
 /* ── 21：断言清单对账（防止某段被条件跳过 → 少跑却判绿）──────────────
  *
@@ -760,7 +806,13 @@ check('25 build.mjs 的运行期复核独立算发布根（不复用 resolvePubl
  *   它要的是「有意识地承认这次判据改动」）。
  */
 const selfSrc = fs.readFileSync(path.join(__dirname, 'test-pwa.mjs'), 'utf8');
-const ranCriteria = extractCriteria(selfSrc).map((c) => ({ label: c.label, hash: criterionHash(c.criterion) }));
+/* ⚠️ `RECONCILE_LABEL` 是**常量名**不是字面量 → 它的「标签」要还原成真正的标签文本。
+ *   否则改个常量名（纯装饰性重构）就会让指纹表对不上 → 断言 21 **假红**
+ *   （第七轮审阅 Minor 2 实测）。 */
+const ranCriteria = extractCriteria(selfSrc).map((c) => ({
+  label: c.label === 'RECONCILE_LABEL' ? RECONCILE_LABEL : c.label,
+  hash: criterionHash(c.criterion),
+}));
 const rec = reconcile(ranLabels.concat([RECONCILE_LABEL]), ranCriteria);
 check(RECONCILE_LABEL, rec.ok, rec);
 

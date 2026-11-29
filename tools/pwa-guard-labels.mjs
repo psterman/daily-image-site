@@ -83,6 +83,9 @@ export const EXPECTED_LABELS = [
   '23 site/app.js 的 SW 注册失败会打 console.warn（静默 ≠ 不可观测）',
   '24 sw.js 的 activate 只清自己前缀的缓存（不越权删同源别的应用）',
   '25 build.mjs 的运行期复核独立算发布根（不复用 resolvePublishedRoot，否则两者一起错）',
+  /* ⚠️ 26 是第七轮（2026-11-29 最终审阅 Important 3）加的，编号同样跳在 21 前面 ——
+   *    「21 断言清单对账」必须**最后**跑，而它自己的标签不许改 → 新的一条只能用 26。 */
+  '26 _headers 的拷贝目标是发布根（不是日期目录 —— Pages 只从发布根读它）',
   RECONCILE_LABEL,
 ];
 

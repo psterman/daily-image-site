@@ -25,7 +25,7 @@
  *      ⚠️ ③ 防的是「有人把那道运行期复核删了 / 把 ctx 也改成假的」——删了就没人再兜底了。
  *
  * ⚠️ 慢：一次构建约 **60 秒**（要走完整个流水线，拷贝那一步在最后）。
- *    所以它是**独立套件**，不进变异套件（49 组 × 60 秒 = 49 分钟，没人等得了）。
+ *    所以它是**独立套件**，不进变异套件（51 组 × 60 秒 = 51 分钟，没人等得了）。
  *
  * ⚠️ 构建用 `--out <系统临时目录>` + `--no-rss` + `--no-convert`：
  *    · `--out` → 产物落临时目录，**不碰工程里的 published/**（部署面）；
@@ -122,7 +122,13 @@ if (!DATE) {
 function runBuild(label) {
   const out = path.join(os.tmpdir(), 'pwa-build-' + label + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
   const r = spawnSync(process.execPath, [
-    BUILD, '--date', DATE, '--no-convert', '--no-rss', '--out', out,
+    /* ⚠️ **`--no-rss-images` 是必需的**（第七轮审阅 Important 4）：
+     *   `--no-rss` 只跳过 **RSS 内容抓取**，**挡不住「见报配图」流水线** ——
+     *   newsItems 仍会从本地 srcRoot/headlines/ 灌进来 → 流水线照跑 →
+     *   它把 R2_LOCAL/<日期>/rss/ **裁成本轮产出**（孤儿清理）→
+     *   **已发布 manifest 引用、但本轮没重新产出的缩略图被删掉**（实测删了 140 个）。
+     *   → 加这个开关，配图流水线整个不跑 → 套件**不再写真实 R2_LOCAL**。 */
+    BUILD, '--date', DATE, '--no-convert', '--no-rss', '--no-rss-images', '--out', out,
   ], { cwd: ROOT, encoding: 'utf8', timeout: 900000 });
   const text = `${r.stdout || ''}${r.stderr || ''}`;
   return { out, code: r.status, text };
@@ -139,6 +145,18 @@ function restore() {
   try { fs.writeFileSync(BUILD, origBuild, 'utf8'); } catch { /* 还原不了就靠最后的校验报错 */ }
 }
 process.on('exit', restore);
+/* ⚠️ **信号处理器也得挂**（第七轮审阅 Important 5）：
+ *   只挂 'exit' 的话，被**硬杀**（taskkill /F、断电、宿主中断、SIGKILL）时
+ *   exit 钩子**不会执行** → **篡改态的 build.mjs 被留在母本工作区**
+ *   （而「开工前查脏」只保护**下一次**运行的开头，不保护这一次）。
+ *   → 与变异套件（tools/test-pwa-mutate.mjs）一致：exit + SIGINT + SIGTERM + SIGHUP 都挂。
+ *   ⚠️ SIGKILL 拦不住（内核直接杀进程）—— 那种只能靠「开工前查脏」兜。 */
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => {
+    restore();
+    process.exit(1);
+  });
+}
 
 /** 改一处调用点，跑构建，把 build.mjs 还原。 */
 function withMutatedBuild(to, fn) {

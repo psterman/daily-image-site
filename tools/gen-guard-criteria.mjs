@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractCriteria } from './pwa-target.mjs';
-import { criterionHash } from './pwa-guard-labels.mjs';
+import { criterionHash, RECONCILE_LABEL } from './pwa-guard-labels.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -35,7 +35,13 @@ if (!list.length) {
   process.exit(1);
 }
 const map = {};
-for (const c of list) map[c.label] = criterionHash(c.criterion);
+/* ⚠️ `RECONCILE_LABEL` 是**常量名**不是字面量 → 标签要还原成真正的标签文本，
+ *   否则改个常量名（纯装饰性重构）指纹表就对不上 → 断言 21 假红（第七轮审阅 Minor 2）。 */
+for (const c of list) {
+  const label = c.label === 'RECONCILE_LABEL' ? RECONCILE_LABEL : c.label;
+  map[label] = criterionHash(c.criterion);
+}
+const entries = Object.entries(map);
 
 const body = [
   '/* ⚠️ **本文件是生成的 —— 别手改！**',
@@ -58,7 +64,7 @@ const body = [
   '',
   '/* eslint-disable */',
   'export const EXPECTED_CRITERIA = {',
-  ...list.map((c) => '  ' + JSON.stringify(c.label) + ': ' + JSON.stringify(map[c.label]) + ','),
+  ...entries.map(([label, hash]) => '  ' + JSON.stringify(label) + ': ' + JSON.stringify(hash) + ','),
   '};',
   '',
 ].join('\n');

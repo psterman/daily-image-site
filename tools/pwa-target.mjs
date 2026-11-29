@@ -461,6 +461,12 @@ export function extractCriteria(src) {
       else if (c === ')') { d--; if (d === 0) { end = i; break; } }
     }
     if (end < 0) continue;
+    /* ⚠️ **跳过函数定义本身**（`function check(name, cond, extra) {`）——
+     *   它长得像一次 check() 调用 → 以前被当成一条断言（标签 "name"、判据 "cond"）
+     *   → 指纹表里多一条**依赖护栏内部形参名**的记录 → 改个形参名就假红
+     *   （第七轮审阅 Minor 2 实测：critBad:["name（护栏里没找到这条断言）"]）。 */
+    const before = mask.slice(Math.max(0, m.index - 24), m.index);
+    if (/\bfunction\s+$/.test(before)) continue;
     const args = splitTopLevelArgs(src.slice(open + 1, end));
     if (args.length < 2) continue;
     const label = String(args[0]).trim().replace(/^['"`]/, '').replace(/['"`]$/, '');

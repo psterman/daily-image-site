@@ -44,6 +44,10 @@ const TARGETS = {
      这两条守的是「护栏自己被改残了」这类洞 —— 自指盲区只能靠外部盯。 */
   guard: GUARD,
   guardLabels: path.join(ROOT, 'tools', 'pwa-guard-labels.mjs'),
+  /* ⚠️ 第七轮新增：**分析器本身**（tools/pwa-target.mjs）也进变异目标 ——
+   *   把它的「自评标志」改成恒真 → 护栏必须靠**自己算的期望值**抓住
+   *   （第七轮审阅 Important 1：只锁判据文本 → 改分析器照样假绿）。 */
+  pwaTarget: path.join(ROOT, 'tools', 'pwa-target.mjs'),
   /* ⚠️ 判据指纹表（第五轮新增）—— 它虽然不是变异目标，但**必须**进「跑前查脏」：
      它被改了却没重新生成 → 护栏的对账会红 → 那是**该红**（要你承认这次判据改动）。
      不进 TARGETS 的话，跑批发现不了「改了指纹表但没改判据」这种反向不一致。 */
@@ -449,6 +453,23 @@ const MUTANTS = [
     expectFail: ['18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根'],
     expectGreen: ['12 拷贝通道真跑一次', '14 sw.js 行为级', '10 build.mjs 里有真实的 copyPwaFiles 调用点'],
   },
+  /* ── 第七轮（2026-11-29 最终审阅）新增的 2 组 ───────────────────── */
+  {
+    id: 'M50', file: 'build', name: '【落点专项】_headers 拷进**日期目录**（Pages 只从发布根读 _headers → 放日期目录里等于没放 → /sw.js 继续被 CDN 缓存 4 小时，线上零报错）',
+    from: "  await fs.copyFile(path.join(ROOT, 'site', '_headers'), path.join(publishedRoot, '_headers'));",
+    to: "  await fs.copyFile(path.join(ROOT, 'site', '_headers'), path.join(publishedRoot, date, '_headers'));",
+    expectFail: ['26 _headers 的拷贝目标是发布根'],
+    expectGreen: ['22 site/_headers 存在且给 /sw.js 定「每次回源」', '12 拷贝通道真跑一次', '14 sw.js 行为级'],
+  },
+  {
+    id: 'M51', name: '【分析器自评专项】把 build.mjs 的默认发布根改坏 **并且** 把分析器的「默认发布根对不对」标志改成恒真 —— 护栏必须靠**自己算的期望值**抓住它（两边一起坏 → 只信分析器自评就假绿；只坏一边是空变异，护栏本来就抓得住）',
+    files: [
+      { file: 'build', from: "  return args.out ? path.resolve(args.out) : path.join(ROOT, 'published');", to: "  return args.out ? path.resolve(args.out) : path.join(ROOT, 'published', 'assets');" },
+      { file: 'pwaTarget', from: '  const defaultRootOk = defaultRoot !== null && String(defaultRoot) === String(expectedDefault);', to: '  const defaultRootOk = true;' },
+    ],
+    expectFail: ['18 build.mjs 传给 copyPwaFiles 的目标求值后就是发布根'],
+    expectGreen: ['10 build.mjs 里有真实的 copyPwaFiles 调用点', '12 拷贝通道真跑一次', '14 sw.js 行为级', '21 断言清单对账'],
+  },
 ];
 
 function redLabels(out) {
@@ -591,11 +612,13 @@ const failed = [];
 
 /**
  * 落地一条变异。
- * 六种形态：
+ * 七种形态：
  *   · 文本锚点替换（from → to）：文本目标，锚点必须**恰好命中一次**；
  *   · 整份内容替换（content）：文本目标，整个文件被换掉（无锚点概念）；
  *   · **多处替换**（edits）：一条变异要改好几处（比如「改 import + 改调用」），
  *     每处都要**恰好命中一次**；
+ *   · **跨文件复合变异**（files）：一条变异要同时改**好几个文件**
+ *     （比如「build.mjs 的默认发布根改坏」+「分析器的自评标志改成恒真」）；
  *   · 整份拷贝（binFrom → binFile）：二进制目标（PNG），按字节拷；
  *   · 截断（binTruncate）：二进制目标，只保留前 N 字节；
  *   · 变成目录（binToDir）：二进制目标的路径变成目录（测「读文件炸了」那条路）。
@@ -616,6 +639,29 @@ function applyMutant(m) {
     }
     const src = BIN_TARGETS[m.binFrom];
     fs.writeFileSync(dst, fs.readFileSync(src));
+    return { ok: true };
+  }
+  /* ⚠️ **跨文件复合变异**：一条变异同时改好几个文件。
+   *   为什么要它：第七轮审阅 Important 1 演示的那个洞是**两边一起坏** ——
+   *   「build.mjs 的默认分支改坏」+「分析器的自评标志改成恒真」→ 只信分析器自评就会假绿。
+   *   只改其中一边是**空变异**（另一边还老实 → 判据照样抓得住 → 护栏不红 → 抓不到）。
+   *   → 每处锚点必须**恰好命中一次**；任何一处不命中 → **一处都不落盘**
+   *     （半截变异跑出来的红是假的 —— 半截 = 只有一边坏 → 护栏可能照样绿）。 */
+  if (m.files) {
+    const staged = [];
+    for (const e of m.files) {
+      const key = e.file;
+      if (!TARGETS[key]) return { ok: false, why: `未知目标：${key}` };
+      const src = original.get(key);
+      const hits = src.split(e.from).length - 1;
+      if (hits !== 1) {
+        return { ok: false, why: `锚点在 ${key} 命中 ${hits} 次（应该恰好 1 次）：${JSON.stringify(e.from.slice(0, 50))}` };
+      }
+      const next = src.replace(e.from, () => e.to);
+      if (next === src) return { ok: false, why: `变异没落地（${key}）` };
+      staged.push({ path: TARGETS[key], text: next });
+    }
+    for (const s of staged) fs.writeFileSync(s.path, s.text, 'utf8');
     return { ok: true };
   }
   const f = TARGETS[m.file];
