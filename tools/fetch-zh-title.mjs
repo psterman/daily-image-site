@@ -48,9 +48,23 @@ export const TMDB_CACHE_FILE = process.env.TMDB_CACHE_FILE
   ? path.resolve(process.env.TMDB_CACHE_FILE)
   : defaultCacheFile();
 
-/** TMDB 的 key 从 env 读；没有就返回空串（调用方据此整条跳过） */
+/**
+ * TMDB 的凭据：优先 `TMDB_API_KEY`，没有就用 `TMDB_API_READ_TOKEN`。
+ *
+ * ⚠️ **TMDB 有两种凭据，鉴权方式不一样，不能混用**（2026-11-30 实测）：
+ *   · **v3 的 API Key**（32 位十六进制）→ 必须放 `?api_key=...`
+ *     —— 把 v4 token 塞进 api_key 会 **401 Invalid API key**；
+ *   · **v4 的 Read Access Token**（JWT，形如 `xxx.yyy.zzz`）→ 必须放
+ *     `Authorization: Bearer ...`；放 `?api_key=` 同样 401。
+ *   两种都收进来，用**形状**自动认（见 isV4Token）——省得每次都要记该填哪个。
+ */
 export function tmdbApiKey() {
-  return String(process.env.TMDB_API_KEY || '').trim();
+  return String(process.env.TMDB_API_KEY || process.env.TMDB_API_READ_TOKEN || '').trim();
+}
+
+/** 是不是 v4 的 Read Access Token（JWT：三段 base64url）？ */
+export function isV4Token(key) {
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(String(key == null ? '' : key).trim());
 }
 
 /* ── 缓存 ──────────────────────────────────────────────────────────── */
@@ -148,12 +162,23 @@ export async function resolveZhTitles(shows, opts = {}) {
 
   /* ② 没缓存的 → 现查（串行 + 间隔，别把 TMDB 打到限流） */
   const changed = [];
+  /* 凭据分两种，鉴权方式不同（见 tmdbApiKey 的注释）——
+     v3 的 key 走 ?api_key=，v4 的 token 走 Authorization: Bearer。 */
+  const v4 = isV4Token(apiKey);
   for (const p of pending) {
     try {
-      const url = `${base}/3/find/${encodeURIComponent(p.imdb)}` +
-        `?external_source=imdb_id&language=zh-CN&api_key=${encodeURIComponent(apiKey)}`;
+      const url = v4
+        ? `${base}/3/find/${encodeURIComponent(p.imdb)}` +
+          `?external_source=imdb_id&language=zh-CN`
+        : `${base}/3/find/${encodeURIComponent(p.imdb)}` +
+          `?external_source=imdb_id&language=zh-CN&api_key=${encodeURIComponent(apiKey)}`;
+      const headers = {
+        Accept: 'application/json',
+        'User-Agent': 'daily-image-site/1.0 (build-time fetcher)',
+      };
+      if (v4) headers.Authorization = `Bearer ${apiKey}`;
       const r = await doFetch(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'daily-image-site/1.0 (build-time fetcher)' },
+        headers,
         signal: AbortSignal.timeout(15000),
       });
       if (!r.ok) continue;

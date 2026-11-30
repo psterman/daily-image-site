@@ -34,6 +34,7 @@ const {
   parseTmdbFind,
   resolveZhTitles,
   tmdbApiKey,
+  isV4Token,
   loadCache,
   saveCache,
   defaultCacheFile,
@@ -69,11 +70,13 @@ function eq(name, actual, expected) {
 /**
  * 打桩 fetch。responder(url, 第几次调用) → { ok?, status?, json }
  * 抛异常就当网络炸了（用来验「查不到不报错」）。
+ * ⚠️ calls 记的是 `{ url, headers }` —— **headers 也要看**：
+ *    v4 的 Read Access Token 是走 Authorization 头鉴权的，不在 URL 里。
  */
 function stubFetch(responder) {
   const calls = [];
-  const f = async (url) => {
-    calls.push(String(url));
+  const f = async (url, init) => {
+    calls.push({ url: String(url), headers: (init && init.headers) || {} });
     const r = responder(String(url), calls.length) || {};
     if (r.throw) throw new Error(r.throw);
     return {
@@ -153,11 +156,42 @@ console.log('\n3) resolveZhTitles：命中 / 请求格式');
   eq('命中 → Map 里有这一条', out.size, 1);
   eq('命中 → 译文对', out.get(1), { zh: '中文剧名', en: 'English Show', overview: '中文简介' });
   eq('只发了一个请求', f.calls.length, 1);
-  const u = f.calls[0];
+  const u = f.calls[0].url;
   check('URL 用 /3/find/{imdb}', u.includes('/3/find/tt1234567'), u);
   check('URL 带 external_source=imdb_id（精确匹配，不是关键词搜）', u.includes('external_source=imdb_id'), u);
   check('URL 带 language=zh-CN', u.includes('language=zh-CN'), u);
   check('URL 带 api_key', u.includes('api_key=KEY123'), u);
+  check('v3 的 key 不走 Authorization 头', !f.calls[0].headers.Authorization, JSON.stringify(f.calls[0].headers));
+}
+
+console.log('\n3b) 两种凭据两种鉴权（2026-11-30 实测：混用会 401）');
+{
+  /* v4 的 Read Access Token = JWT；v3 的 API Key = 32 位十六进制 */
+  const V4 = 'eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJhYmMifQ.c2ln-bmF0dXJl';
+  check('isV4Token：JWT → 是 v4', isV4Token(V4) === true, V4.slice(0, 12));
+  check('isV4Token：32 位十六进制 → 不是 v4', isV4Token('2054871012e979ce91c47ec72c9b1d1c') === false);
+  check('isV4Token：普通字符串 → 不是 v4', isV4Token('KEY123') === false);
+  check('isV4Token：空 → 不是 v4', isV4Token('') === false);
+  check('isV4Token：null → 不是 v4', isV4Token(null) === false);
+
+  /* v4 token → Authorization 头，URL 里**不能**有 api_key */
+  const fv4 = stubFetch(() => ({ json: tmdbTv('中文剧名', 'English Show') }));
+  await resolveZhTitles([show(1, 'English Show', 'tt1')], {
+    apiKey: V4, fetchImpl: fv4, delayMs: 0, cache: {},
+  });
+  eq('v4：发了一个请求', fv4.calls.length, 1);
+  check('v4：URL 里没有 api_key（塞进去会 401）', !fv4.calls[0].url.includes('api_key='), fv4.calls[0].url);
+  check('v4：URL 里仍有 external_source=imdb_id', fv4.calls[0].url.includes('external_source=imdb_id'), fv4.calls[0].url);
+  check('v4：URL 里仍有 language=zh-CN', fv4.calls[0].url.includes('language=zh-CN'), fv4.calls[0].url);
+  eq('v4：走 Authorization: Bearer 头', fv4.calls[0].headers.Authorization, `Bearer ${V4}`);
+
+  /* v3 key → query param，头里不能有 Authorization */
+  const fv3 = stubFetch(() => ({ json: tmdbTv('中文剧名', 'English Show') }));
+  await resolveZhTitles([show(1, 'English Show', 'tt1')], {
+    apiKey: '2054871012e979ce91c47ec72c9b1d1c', fetchImpl: fv3, delayMs: 0, cache: {},
+  });
+  check('v3：URL 里有 api_key', fv3.calls[0].url.includes('api_key=2054871012e979ce91c47ec72c9b1d1c'), fv3.calls[0].url);
+  check('v3：没有 Authorization 头', !fv3.calls[0].headers.Authorization, JSON.stringify(fv3.calls[0].headers));
 }
 
 console.log('\n4) resolveZhTitles：查不到 / 异常 一律保留原名');
@@ -246,6 +280,16 @@ console.log('\n6) 缓存：同一个剧第二次构建不再请求');
 console.log('\n7) 配置与常量');
 {
   eq('tmdbApiKey：读 env', tmdbApiKey.call(null), String(process.env.TMDB_API_KEY || '').trim());
+  check('tmdbApiKey：TMDB_API_KEY 没有时退回 TMDB_API_READ_TOKEN（两种凭据都收）', (() => {
+    const a = process.env.TMDB_API_KEY;
+    const b = process.env.TMDB_API_READ_TOKEN;
+    if (b === undefined) return true;          // 没设这个变量 → 测不了，跳过
+    delete process.env.TMDB_API_KEY;
+    const got = tmdbApiKey();
+    if (a === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = a;
+    return got === b;
+  })(), '退回没生效');
   check('TMDB_BASE 默认是 TMDB 官网', String(TMDB_BASE).startsWith('https://api.themoviedb.org'), TMDB_BASE);
   check('TMDB_BASE 没有尾部斜杠', !String(TMDB_BASE).endsWith('/'), TMDB_BASE);
   check('缓存文件默认在 tools/ 下（不是工作区根）', defaultCacheFile().includes('tools'), defaultCacheFile());
