@@ -60,6 +60,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SRC_LOCAL, srcSearchRoots } from './paths.mjs';
+/* 中文剧名（2026-11-30）：TVmaze 的外语剧名 → TMDB 的官方中文译名 + 中文简介。
+   没有 TMDB key 时整条通道跳过（保留原名），构建照常成功。 */
+import { resolveZhTitles } from './fetch-zh-title.mjs';
 
 /** 顺手把路径解析也导出（别处要写/读同一个位置时不用再 import paths.mjs） */
 export { SRC_LOCAL, srcSearchRoots };
@@ -584,7 +587,34 @@ export function normalizeLanguage(raw) {
 }
 
 /**
- * 解析 TVmaze `/schedule/full` 的条目。
+ * 中文剧名最多带多少字（写进 subtitle 的那部分简介）。
+ *
+ * 为什么是 24：站里 `.news-desc` 是 `-webkit-line-clamp: 2`、12px 字号，
+ * 移动端文字栏约 40 字可见。集数行「S1E1 · TBA」+ 日期频道大约占 17 字，
+ * 简介再长就该把集数行顶没了 —— 所以**简介必须截断**，集数行永远在最前面。
+ */
+export const ZH_OVERVIEW_MAX = 24;
+
+/** 截断中文简介（超长加省略号；空串原样返回） */
+export function truncateZhOverview(text, max = ZH_OVERVIEW_MAX) {
+  const s = String(text == null ? '' : text).trim();
+  if (!s) return '';
+  const n = Number(max);
+  if (!Number.isFinite(n) || n <= 0) return s;
+  if (s.length <= n) return s;
+  return `${s.slice(0, n)}…`;
+}
+
+/** 从 zhMap 里取一个 show 的中文信息（Map / 普通对象都认） */
+export function zhLookup(zhMap, showId) {
+  if (!zhMap) return null;
+  if (typeof zhMap.get === 'function') return zhMap.get(showId) || null;
+  if (typeof zhMap === 'object') return zhMap[showId] || null;
+  return null;
+}
+
+/**
+ * 解析 TVmaze `/schedule/full` → 条目数组。
  *
  * ⚠️ **条目结构是 `e._embedded.show`**（不是 `e.show`）——
  *    `/schedule/full` 的每条 episode 把**完整的 show 对象**内嵌在 `_embedded` 里。
@@ -595,7 +625,8 @@ export function normalizeLanguage(raw) {
  *
  * @param {Array} entries  API 返回的 episode 数组
  * @param {string} day     目标日（只留 airdate === day 的）
- * @param {object} opts    { source, types } —— types=null 表示不过滤（结构自检用）
+ * @param {object} opts    { source, types, zhMap } —— types=null 表示不过滤（结构自检用）
+ *                        zhMap: show.id → { zh, en, overview }（来自 fetch-zh-title.mjs）
  */
 export function parseTvmazeFull(entries, day, opts = {}) {
   const source = String(opts.source || SCHEDULE_SOURCE);
@@ -637,10 +668,25 @@ export function parseTvmazeFull(entries, day, opts = {}) {
     const number = ep.number != null ? Number(ep.number) : NaN;
     const epName = String(ep.name || '').trim();
     const se = Number.isFinite(season) && Number.isFinite(number) ? `S${season}E${number}` : '';
-    const subtitle = [se, epName].filter(Boolean).join(' · ');
+    const epLine = [se, epName].filter(Boolean).join(' · ');
 
     const airdate = String(ep.airdate || '').trim();
     const airtime = String(ep.airtime || '').trim();
+
+    /* ── 中文剧名 + 中文简介（2026-11-30）─────────────────────────
+       有中文译名时：**只动 title 和 subtitle**：
+         title    = 中文剧名
+         subtitle = 集数行 + ' · ' + 中文简介（截断）
+         meta     = 日期 · 时间 · 频道 —— **一个字都不动**
+       ⚠️ **没有中文译名时，三个字段与原来一字不差** ——
+          免得动了这里、别处的语义跟着变。
+       ⚠️ 简介**必须截断**：站里 `.news-desc` 只有 2 行、12px 字号
+          （移动端约 40 字可见），不截断会把后面的集数行顶没。 */
+    const zh = zhLookup(opts.zhMap, show.id);
+    const zhName = zh && zh.zh ? String(zh.zh).trim() : '';
+    const zhBrief = zhName ? truncateZhOverview(zh && zh.overview) : '';
+    const title = zhName || String(show.name).trim();
+    const subtitle = zhName ? [epLine, zhBrief].filter(Boolean).join(' · ') : epLine;
     const meta = [airdate, airtime, rawChannel].filter(Boolean).join(' · ');
 
     const img = show.image || {};
@@ -657,7 +703,7 @@ export function parseTvmazeFull(entries, day, opts = {}) {
       withKey(
         {
           rank: 0,
-          title: String(show.name).trim(),
+          title,
           subtitle,
           meta,
           cover,
@@ -774,12 +820,18 @@ export function parseDoubanHK(subjects, opts = {}) {
     const title = String(s.title || '').trim();
     if (!title) continue;
     const rate = String(s.rate || '').trim();
+    /* 港剧的 subtitle（2026-11-30 补）：
+       豆瓣 `search_subjects` **没有**类型/地区/年份字段（实测只有
+       episodes_info / rate / cover / title / url / playable / is_new），
+       但 `episodes_info`（如「25集全」「更新至12集」）是源里现成的中文文案 ——
+       之前没被用上，subtitle 就一直空着。用它，不另找源、不多发请求。 */
+    const subtitle = String(s.subtitle || s.episodes_info || '').trim();
     rows.push(
       withKey(
         {
           rank: 0,
           title,
-          subtitle: String(s.subtitle || '').trim(),
+          subtitle,
           meta: rate ? `${rate} 分` : '',
           /* 港剧封面同样会下载到本地 → URL 只当下载源用，不升 https */
           cover: String(s.cover || '').trim(),
@@ -1443,6 +1495,29 @@ export function groupSchedule(tvmazeItems, biliItems, hkItems) {
 async function collectTvmaze(dayList, { fetchImpl, errors }) {
   const byDay = await fetchTvmazeFull(dayList, { fetchImpl });
   const items = [];
+
+  /* ── 中文剧名映射（2026-11-30）──────────────────────────────────
+     先把所有 show 收集起来**一次查**（别每条 episode 各查一次）。
+     没有 TMDB key → resolveZhTitles 直接返回空 Map → 行为与原来一模一样。
+     ⚠️ 收集时要**跟 parseTvmazeFull 用同一套过滤**（type / 空名字）——
+        否则 News、纪录片这些根本不会进列表的剧也会被送去查 TMDB，
+        白白吃掉额度（TMDB 一天 50 次就限流了）。 */
+  const shows = [];
+  const seenShow = new Set();
+  for (const day of dayList) {
+    for (const ep of byDay.get(day) || []) {
+      if (!ep) continue;
+      const show = (ep._embedded && ep._embedded.show) || (ep && ep.show);
+      if (!show || show.id == null || !show.name) continue;
+      const showType = String(show.type || '').trim();
+      if (showType && !SERIES_TYPES.includes(showType)) continue;
+      if (seenShow.has(show.id)) continue;
+      seenShow.add(show.id);
+      shows.push(show);
+    }
+  }
+  const zhMap = await resolveZhTitles(shows, { fetchImpl });
+
   for (const day of dayList) {
     const entries = byDay.get(day) || [];
     const all = parseTvmazeFull(entries, day, { types: null });
@@ -1450,7 +1525,7 @@ async function collectTvmaze(dayList, { fetchImpl, errors }) {
       errors.push(`${SCHEDULE_SOURCE}(${day}): 源结构可能变了（返回 ${entries.length} 条但解析出 0 条）`);
       continue;
     }
-    items.push(...parseTvmazeFull(entries, day));
+    items.push(...parseTvmazeFull(entries, day, { zhMap }));
   }
   return items;
 }

@@ -24,12 +24,20 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/* ⚠️ **必须在 import 之前**把 TMDB 缓存文件指到临时目录 ——
+   TMDB_CACHE_FILE 是 fetch-zh-title.mjs 加载时算出来的常量，晚一步就晚了；
+   不指走的话，护栏的假数据会写进真缓存（tools/.tmdb-title-cache.json）。 */
+const TMP_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'vp-follow-guard-'));
+const TMP_TMDB_CACHE = path.join(TMP_CACHE_DIR, 'tmdb-cache.json');
+process.env.TMDB_CACHE_FILE = TMP_TMDB_CACHE;
 
 // 变异测试入口：FETCH_FOLLOW 指向别的文件时，本护栏就对着那个文件跑
 // （这样验「护栏能抓住坏版本」不用碰真文件）。
@@ -45,6 +53,8 @@ const {
   parseTvmazeFull,
   parseBiliBangumi,
   parseDoubanHK,
+  truncateZhOverview,
+  ZH_OVERVIEW_MAX,
   parseDoubanEvents,
   parseCityMeta,
   parseFallbackMeta,
@@ -530,6 +540,167 @@ console.log('\n1c) TVmaze：语言维度');
   eq('语言：normalizeLanguage 保留原值', normalizeLanguage('Japanese'), 'Japanese');
 }
 
+/* ─────────────────────────── 1d) TVmaze：中文剧名（zhMap） ─────────────────────────── */
+
+console.log('\n1d) TVmaze：中文剧名 + 中文简介（zhMap）');
+{
+  /* ── 没有 zhMap：三个字段与改动前一字不差 ── */
+  const base = parseTvmazeFull(TVMAZE_FULL, '2026-11-16');
+  const night = base.find((x) => x.title === 'Night Show');
+  eq('zhMap：没有 zhMap 时 title 还是原剧名', night.title, 'Night Show');
+  eq('zhMap：没有 zhMap 时 subtitle 还是集数行', night.subtitle, 'S2E3 · The One');
+  eq('zhMap：没有 zhMap 时 meta 还是「日期 · 时间 · 频道」', night.meta, '2026-11-16 · 20:00 · Netflix');
+  eq('zhMap：空的 zhMap（空 Map）与没有 zhMap 一致',
+    parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap: new Map() }).find((x) => x.title === 'Night Show').subtitle,
+    'S2E3 · The One');
+
+  /* ── 有 zhMap：title 换中文名，subtitle 变成「集数行 · 中文简介」，meta 不动 ── */
+  const zhMap = new Map([
+    [1, { zh: '夜间秀', en: 'Night Show', overview: '这是一部关于夜晚的节目，讲的是深夜发生的事。' }],
+  ]);
+  const zh = parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap });
+  const zhNight = zh.find((x) => x.title === '夜间秀');
+  check('zhMap：title 换成中文剧名', !!zhNight, zh.map((x) => x.title).join('、'));
+  check('zhMap：原剧名不再出现在 title 里', !zh.some((x) => x.title === 'Night Show'), zh.map((x) => x.title).join('、'));
+  eq('zhMap：subtitle = 集数行 · 中文简介', zhNight.subtitle, 'S2E3 · The One · 这是一部关于夜晚的节目，讲的是深夜发生的事。');
+  eq('zhMap：meta 一个字都不动', zhNight.meta, '2026-11-16 · 20:00 · Netflix');
+  eq('zhMap：条目数不变（还是 13 条）', zh.length, 13);
+  eq('zhMap：tag / tags 不变', zhNight.tags, ['@1:频道更新', '@2:Netflix', '@3:English']);
+
+  /* ── 简介太长 → 必须截断（不然会把集数行顶没） ── */
+  const longMap = new Map([[1, { zh: '夜间秀', en: 'Night Show', overview: '一二三四五六七八九十'.repeat(10) }]]);
+  const longItem = parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap: longMap }).find((x) => x.title === '夜间秀');
+  check('zhMap：简介超长 → 被截断', longItem.subtitle.length < 80, String(longItem.subtitle.length));
+  check('zhMap：截断后以省略号结尾', longItem.subtitle.endsWith('…'), longItem.subtitle.slice(-10));
+  check('zhMap：截断后集数行还在最前面', longItem.subtitle.startsWith('S2E3 · The One · '), longItem.subtitle.slice(0, 30));
+
+  /* ── 有中文名但没有简介 → subtitle 只剩集数行，不能是空 ── */
+  const noOv = new Map([[1, { zh: '夜间秀', en: 'Night Show', overview: '' }]]);
+  const noOvItem = parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap: noOv }).find((x) => x.title === '夜间秀');
+  eq('zhMap：有中文名但没简介 → subtitle 还是集数行（不能空）', noOvItem.subtitle, 'S2E3 · The One');
+
+  /* ── zhMap 里没有这个 show → 保留原名 ── */
+  const miss = parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap: new Map([[999, { zh: '不存在', en: 'X', overview: 'Y' }]]) });
+  check('zhMap：查不到这个 show → 保留原剧名', miss.some((x) => x.title === 'Night Show'), miss.map((x) => x.title).join('、'));
+
+  /* ── 截断函数本身 ── */
+  eq('截断：短于上限 → 原样', truncateZhOverview('短简介'), '短简介');
+  eq('截断：正好等于上限 → 不加省略号', truncateZhOverview('a'.repeat(24)), 'a'.repeat(24));
+  eq('截断：超上限 → 截到上限 + 省略号', truncateZhOverview('a'.repeat(30)), `${'a'.repeat(24)}…`);
+  eq('截断：空串', truncateZhOverview(''), '');
+  eq('截断：null', truncateZhOverview(null), '');
+  eq('截断：undefined', truncateZhOverview(undefined), '');
+  eq('上限常量 = 24', ZH_OVERVIEW_MAX, 24);
+
+  /* ── zhMap 用普通对象也能认（防御性） ── */
+  const objMap = parseTvmazeFull(TVMAZE_FULL, '2026-11-16', { zhMap: { 1: { zh: '夜间秀', en: 'Night Show', overview: '简介' } } });
+  eq('zhMap：普通对象也能用', objMap.find((x) => x.title === '夜间秀').subtitle, 'S2E3 · The One · 简介');
+}
+
+/* ─────────────────────────── 1e) 整条链路：TVmaze → TMDB → 中文剧名 ─────────────────────────── */
+
+console.log('\n1e) 整条链路真跑一遍（TVmaze → TMDB → 中文剧名，全打桩不出网）');
+{
+  /* 这一段验的是**接缝**：collectTvmaze 到底有没有把 zhMap 传下去、
+     收集 show 的过滤对不对、TMDB 请求的 URL 对不对。
+     上面 1d) 只测了 parseTvmazeFull 手工塞的 zhMap，验不到接缝。 */
+  const prevKey = process.env.TMDB_API_KEY;
+  process.env.TMDB_API_KEY = 'test-key-not-real';
+
+  const mkEp = (eid, showId, showName, imdb, epName, type = 'Scripted') => ({
+    id: eid,
+    name: epName || '',
+    season: 1,
+    number: eid,
+    airdate: '2026-11-16',
+    airtime: '20:00',
+    airstamp: '2026-11-16T20:00:00+00:00',
+    _embedded: {
+      show: {
+        id: showId,
+        name: showName,
+        type,
+        language: 'English',
+        image: { medium: `https://static.tvmaze.com/u/${showId}.jpg` },
+        officialSite: null,
+        webChannel: { id: 900, name: 'Netflix' },
+        network: null,
+        externals: imdb ? { imdb } : {},
+      },
+    },
+  });
+
+  const TV_FIX = [
+    mkEp(1, 101, 'Trinity', 'tt1112223', 'Pilot'),
+    mkEp(2, 102, 'Il Capo Perfetto', 'tt4445556', 'The Beginning'),
+    mkEp(3, 103, 'No Imdb Show', null, 'Ep'),
+    mkEp(4, 104, 'Untranslated Show', 'tt7778889', 'Ep'),
+    mkEp(5, 105, 'News Show', 'tt9990001', 'Ep', 'News'),
+  ];
+  /* TMDB 侧的应答：前两个有中文译名，第三个 TMDB 没译名（name 回落成原名） */
+  const TMDB_FIX = {
+    tt1112223: { name: '三位一体', original_name: 'Trinity', overview: '一部关于信仰与选择的神话剧集。' },
+    tt4445556: { name: '完美教父', original_name: 'Il Capo Perfetto', overview: '意大利黑帮题材的剧集。' },
+    tt7778889: { name: 'Untranslated Show', original_name: 'Untranslated Show', overview: '' },
+  };
+
+  const tmdbReqs = [];
+  const routeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.tvmaze.com')) {
+      return { ok: true, status: 200, json: async () => TV_FIX, text: async () => JSON.stringify(TV_FIX) };
+    }
+    if (u.includes('themoviedb.org')) {
+      tmdbReqs.push(u);
+      const m = /\/3\/find\/([^?]+)/.exec(u);
+      const hit = TMDB_FIX[m ? decodeURIComponent(m[1]) : ''];
+      const body = hit
+        ? { tv_results: [{ name: hit.name, original_name: hit.original_name, overview: hit.overview }] }
+        : { tv_results: [] };
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+    }
+    /* 别的源一律给空结构，别让这一段跑偏 */
+    return { ok: true, status: 200, json: async () => ({ subjects: [], result: [], data: [] }), text: async () => '{"subjects":[]}' };
+  };
+
+  try {
+    const payload = await fetchFollow({
+      date: '2026-11-16',
+      days: 1,
+      cities: [],
+      dryRun: true,
+      fetchImpl: routeFetch,
+      cityDelayMs: 0,
+      coverDelayMs: 0,
+    });
+    const tv = ((payload && payload.schedule) || []).filter((x) => x.source === SCHEDULE_SOURCE);
+    const byTitle = new Map(tv.map((x) => [x.title, x]));
+
+    check('链路：TVmaze 条目进来了', tv.length === 4, `条数=${tv.length}`);
+    check('链路：有中文译名的 → title 变成中文剧名', byTitle.has('三位一体'), [...byTitle.keys()].join('、'));
+    check('链路：第二条也换成中文剧名', byTitle.has('完美教父'), [...byTitle.keys()].join('、'));
+    check('链路：没有 IMDb id 的 → 保留原名', byTitle.has('No Imdb Show'), [...byTitle.keys()].join('、'));
+    check('链路：TMDB 没中文译名的 → 保留原名', byTitle.has('Untranslated Show'), [...byTitle.keys()].join('、'));
+    check('链路：News 类型的剧没进列表', !byTitle.has('News Show'), [...byTitle.keys()].join('、'));
+
+    const zhItem = byTitle.get('三位一体');
+    check('链路：subtitle 带上了中文简介', !!(zhItem && zhItem.subtitle.includes('一部关于信仰与选择')), zhItem && zhItem.subtitle);
+    check('链路：集数行还在最前面', !!(zhItem && zhItem.subtitle.startsWith('S1E1 · Pilot · ')), zhItem && zhItem.subtitle);
+    eq('链路：meta 一字未动', zhItem && zhItem.meta, '2026-11-16 · 20:00 · Netflix');
+
+    /* TMDB 只该被问到「有 IMDb id 且是剧集」的那几个 */
+    eq('链路：TMDB 请求数（3 个：两个有译名的 + 一个查了才知道没译名的）', tmdbReqs.length, 3);
+    check('链路：News 的剧没被送去查 TMDB', !tmdbReqs.some((u) => u.includes('tt9990001')), tmdbReqs.join(' '));
+    check('链路：没 IMDb id 的没被送去查 TMDB', !tmdbReqs.some((u) => u.includes('tt103')), tmdbReqs.join(' '));
+    check('链路：请求带 external_source=imdb_id', tmdbReqs.every((u) => u.includes('external_source=imdb_id')), tmdbReqs.join(' '));
+    check('链路：请求带 language=zh-CN', tmdbReqs.every((u) => u.includes('language=zh-CN')), tmdbReqs.join(' '));
+    check('链路：请求带了 api_key', tmdbReqs.every((u) => u.includes('api_key=test-key-not-real')), tmdbReqs.join(' '));
+  } finally {
+    if (prevKey === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = prevKey;
+  }
+}
+
 /* ─────────────────────────── 2) 平台分组顺序 ─────────────────────────── */
 
 console.log('\n2) 平台分组顺序（点名平台 → 独立源 → 长尾 → 其他平台）');
@@ -627,6 +798,19 @@ console.log('\n4) 豆瓣港剧（和别的平台混排）');
   eq('港剧：tag = 港剧', r[0].tag, '港剧');
   eq('港剧：tags = @1/@2（没有语言层）', r[0].tags, ['@1:频道更新', '@2:港剧']);
   eq('港剧：空输入不炸', parseDoubanHK(null).length, 0);
+
+  /* 2026-11-30：豆瓣 search_subjects 真实响应**没有** subtitle 字段，
+     只有 episodes_info（如「25集全」）。用它兜住空着的 subtitle。 */
+  eq('港剧：源给了 subtitle 就用它', r[0].subtitle, '2025');
+  const withEp = parseDoubanHK([
+    { id: '1', title: '玫瑰战争', episodes_info: '25集全', rate: '7.0' },
+    { id: '2', title: '开庭', episodes_info: '', rate: '8.6' },
+    { id: '3', title: '无剧集的剧' },
+  ]);
+  eq('港剧：没有 subtitle 时用 episodes_info 兜底', withEp[0].subtitle, '25集全');
+  eq('港剧：episodes_info 为空 → subtitle 还是空（不编内容）', withEp[1].subtitle, '');
+  eq('港剧：两个都没有 → subtitle 还是空', withEp[2].subtitle, '');
+  eq('港剧：三条都还在（没被兜底逻辑吃掉）', withEp.length, 3);
 }
 
 /* ─────────────────────────── 5) 豆瓣同城 ─────────────────────────── */
