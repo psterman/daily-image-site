@@ -351,13 +351,26 @@ function selfCheck(mutated, original, to) {
   return { ok: true, note: '副本完好，变异已落地' };
 }
 
-/** 把变异体写进独立目录（连 paths.mjs / env.mjs 一起，否则 import 不到） */
+/** 把变异体写进独立目录（连**它 import 的本地模块**一起，否则 import 不到） */
 function setupMutant(id, source) {
   const dir = path.join(TMP, id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'fetch-follow.mjs'), source, 'utf8');
-  fs.copyFileSync(path.join(__dirname, 'paths.mjs'), path.join(dir, 'paths.mjs'));
-  fs.copyFileSync(path.join(__dirname, 'env.mjs'), path.join(dir, 'env.mjs'));
+  /* ⚠️ **按源码里真实的 import 语句**决定要带哪些本地模块 ——
+     硬编码一张清单的话，以后再加一个 import 就会漏掉它 →
+     沙箱里模块找不到 → **整套变异跑不起来**（2026-11-30 真踩：
+     加了 `fetch-zh-title.mjs`，套件没带它 → 基线就崩，
+     报 ERR_MODULE_NOT_FOUND，17 组变异一条都跑不了）。 */
+  const deps = new Set(['paths.mjs', 'env.mjs']);
+  for (const m of source.matchAll(/from\s+'\.\/([^']+)'/g)) deps.add(m[1]);
+  for (const dep of deps) {
+    const from = path.join(__dirname, dep);
+    if (!fs.existsSync(from)) {
+      console.error(`✗ 本地依赖 ${dep} 不存在 —— 套件该更新了（fetch-follow.mjs import 了它）`);
+      process.exit(1);
+    }
+    fs.copyFileSync(from, path.join(dir, dep));
+  }
   return path.join(dir, 'fetch-follow.mjs');
 }
 
