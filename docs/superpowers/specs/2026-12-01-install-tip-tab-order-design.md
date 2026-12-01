@@ -1,7 +1,7 @@
 # 设计：看片 tab 提前 + 首页「添加到桌面」提示与操作动画
 
 日期：2026-12-01
-分支：`feat/night-publish-gui`（母本 `E:\voice-pilot\daily-image-site`）
+分支：`feat/night-publish-gui`（母本：私有仓库，本地路径已脱敏）
 
 用户提了两件事：
 
