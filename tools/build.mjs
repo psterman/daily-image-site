@@ -2047,6 +2047,41 @@ async function main() {
       if (diffs.length > 12) console.error(`      … 还有 ${diffs.length - 12} 处`);
       throw new Error('图片变了，不能沿用旧 manifest（请走正常构建 + 审稿流程）');
     }
+
+    /* ── tab 顺序也要对（2026-12-01 独立审阅抓出来的静默失败）─────
+       tab 栏的顺序 = manifest 的 tabs 数组顺序（前端 site/app.js 的 renderTabs
+       按数组顺序渲染、不排序）。所以**顺序变了也是内容变了**。
+
+       为什么必须查：keep-manifest 的闸门原来只比图片（diffImageTabs 只看
+       isMediaTab —— 图片 tab），而看片/听乐是 type:'rank' 的**文本型 tab**，
+       换序根本不产生任何 diff → 闸门放行 → `manifest = keptManifest`
+       把新生成的 manifest 整个换回线上旧版本 → **顺序被静默回退**：
+       构建成功、护栏全绿、用户看到的还是旧顺序，没有任何线索指向原因。
+
+       顺带提醒：keep-manifest 时 RSS 也不重算（`!args.skipRss && !keptManifest`），
+       所以「只改前端」这个纪律**只在前端真的没变时**成立。 */
+    const oldKeys = (keptManifest.tabs || []).map((t) => t.key);
+    const newKeys = (manifest.tabs || []).map((t) => t.key);
+    const shared = oldKeys.filter((k) => newKeys.includes(k));
+    const oldShared = oldKeys.filter((k) => shared.includes(k));
+    const newShared = newKeys.filter((k) => shared.includes(k));
+    if (oldShared.join(',') !== newShared.join(',')) {
+      console.error('');
+      console.error('  ✗ tab 顺序跟已发布的 manifest 对不上，--keep-manifest 已拒绝：');
+      console.error(`      已发布：${oldKeys.join(',')}`);
+      console.error(`      本次构建：${newKeys.join(',')}`);
+      throw new Error(
+        'tab 顺序变了 —— 这不是「只改前端」，不能沿用旧 manifest。' +
+        '请去掉 --keep-manifest 重跑（内容会变的话要走正常构建 + 审稿流程）'
+      );
+    }
+    if (oldKeys.length !== newKeys.length) {
+      console.log(
+        `  ⚠ tab 集合跟已发布的 manifest 不一样（已发布 ${oldKeys.length} 个 / 本次 ${newKeys.length} 个）` +
+        ' —— 内容源可能变了，keep-manifest 会原样沿用旧 manifest'
+      );
+    }
+
     // 原样换回去：连 generatedAt 都用旧的，
     // 这样序列化出来的字节完全一致 -> 内容哈希一致 -> 文件名一致 -> 页面引用不用改。
     manifest = keptManifest;

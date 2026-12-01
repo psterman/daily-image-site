@@ -18,6 +18,9 @@
    「通过审核并发布」才推公网 + 二次确认条。`一键更新.cmd` 永远不上传不部署。
 6. **改了源图（删过 / 挪过）就必须完整重建，不能 `-SkipBuild`** —— 序号前移会改产物文件名，旧产物即裂图。
 7. **只改前端必须用 `--keep-manifest`** —— 见报是**构建期实时抓**的，普通 `node tools\build.mjs` 会顺手把线上内容换掉（实测一次「只改 CSS」的普通构建把 173 条里的 3 条换掉了：抽屉热榜换 1、即刻掉 2、阮一峰+知乎日报各补 1）。正确写法 `node tools\build.mjs --date <日期> --no-convert --keep-manifest`：内容字节不变 → manifest 文件名不变 → 真正变的只有 app.js/app.css。它有闸门：源图跟已发布 manifest 对不上就**拒绝构建**（说明审完动过图）。⚠️ **`--no-convert` 是必需项**：漏了它会重新转码 → 图片尺寸变了 → 闸门照样拒绝（2026-11-26 实踩，见「已知坑」）。**逐期重建时最新一期放最后** —— 根路径永远指向最后构建的那一期
+   ⚠️ **「只改前端」= manifest 也不许动**（2026-12-01 独立审阅补的纪律）：tab 栏的顺序就**存在 manifest 的 tabs 数组顺序**里（前端 `renderTabs` 按数组顺序渲染、不排序）→ **改了 tab 顺序就是改了 manifest**，不属于「只改前端」，**不能**用 `--keep-manifest`。
+   以前这里是个**静默失败**：keep-manifest 的闸门只比图片（`diffImageTabs` 只看 `isMediaTab`，而看片/听乐是 `type:'rank'` 的文本型 tab）→ 换序不产生任何 diff → 闸门放行 → `manifest = keptManifest` 把新生成的 manifest 整个换回线上旧版本 → **顺序被静默回退**：构建成功、护栏全绿、用户看到的还是旧顺序，没有任何线索指向原因。
+   现在 keep-manifest 的闸门**也比 tab 顺序**：顺序不一致就**拒绝构建**并说明「这不是只改前端」→ 静默失败变成响亮失败（`tools/test-keep-manifest.mjs` 第 6 幕真跑一遍验这条）
 8. **`published/` 是部署面，不是实验区** —— `publish.ps1` 部署的是**整个 `published/` 目录**（不是只有 `--date` 那一期），所以**只要你在审稿台开着的时候重建 `published/` 里的任何一期，你那份实验版就会被用户的「发布」一起推上线**，而且根路径会跟着你重建的最后一期倒回去（2026-11-11 出过事故，见「已知坑」）。**做分类/源/前端的试验一律在 `published/` 之外建目录**（例如 `exp/`），跑完只留截图，不进 `published/`；实在要试就先把审稿台停掉、或把试验期放在最后构建并立刻还原
 
 > **续接检查点**：同目录 `CHANGELOG.md` —— 会话被压缩 / 换人接手时读那一个就够。
@@ -39,7 +42,7 @@
 | 起审稿台 + 自动开浏览器 | `node tools\review.mjs 2026-11-08 --open` |
 | **从任何 Job Object 之外起审稿台**（agent / 脚本里用这个） | `node tools\start-review.mjs 2026-11-08` → 内部经 `explorer.exe` 转交给根目录的 `起审稿台.cmd`（发布日从 `.publish-date` 读） |
 | 发布（续 token→构建→探 R2→闸门→上传→部署） | `powershell -ExecutionPolicy Bypass -File tools\publish.ps1 -Date 2026-11-08` |
-| 只改前端、内容一个字不动 | `node tools\build.mjs --date 2026-11-08 --no-convert --keep-manifest` |
+| 只改前端、内容一个字不动（**manifest 也不许动**，改了 tab 顺序就不能用这条） | `node tools\build.mjs --date 2026-11-08 --no-convert --keep-manifest` |
 | 只重跑部署（不重建不重传图） | `powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish.ps1 -Date 2026-11-08 -SkipBuild -SkipUpload` |
 | 清洗（**先干跑**） | `& python tools\grab\clean_images.py --date 2026-11-08 --dry` |
 | **只刷新热榜（头条），不动图片** | `python tools\grab\daily_headlines.py` → 覆盖 `~/image-root\src\<今天>\headlines\headlines_<今天>.json`（**构建期只读不重抓**，不跑它热榜就停在早上那次） |
@@ -652,7 +655,7 @@ const watchList = [...followSchedule, ...movieList, ...videoList, ...followEvent
 `renderTabs` 按 `DATA.tabs` 的数组顺序渲染，**不排序**。
 所以改顺序 = 改 `tools/build.mjs` 里 `manifest.tabs.push` 的先后。
 
-改了 **4 个地方**，漏一个就自相矛盾：
+改了 **5 个地方**，漏一个就自相矛盾：
 
 | 文件 | 改什么 | 漏了会怎样 |
 |---|---|---|
@@ -660,11 +663,30 @@ const watchList = [...followSchedule, ...movieList, ...videoList, ...followEvent
 | `tools/build-feed.mjs` | `FEED_CN_NAMES` 里 music/movie 换位 | **RSS 概览的顺序跟页面对不上**，护栏 `test-build-feed.mjs` 直接红 |
 | `tools/test-build-feed.mjs` | `EXPECTED_KEYS` / `EXPECTED_SUMMARY` 跟着换 | 护栏红（这是**产品变更引起的期望值变更**，不是弱化断言） |
 | `tools/build.mjs` + `build-feed.mjs` | 根页 `pageDesc` / channel description | 文案里的栏目顺序还是旧的 |
+| `tools/test-build-feed-mutate.mjs` | 变异体的 `from:` 锚点跟着换 | ⚠️ **脚本在第 6 个变异体就 exit 1**（「锚点在原文件里找不到 —— 脚本过期了」）→ 后面 5 个变异根本没跑，**「证明护栏有牙齿」的那道闸门整个失效**（2026-12-01 独立审阅抓出来的 —— 当初只写了 4 个地方，漏了它） |
 
 ⚠️ **默认落点没变**（还是「见笑」，`build.mjs` 的 `TABS[].default`）——换的是 tab 栏顺序，不是第一眼落点。
 ⚠️ `site/board.html` 的 `TAB_LABELS` 是**纯查表**（`TAB_LABELS[p[0]]`），顺序无关，不用动。
 ⚠️ **手机上「看片」仍然在屏幕外**：tab 栏是横向滚动的，390px 宽只显示到「见报」，
 看片 / 听乐本来就得滑一下。改动改变的是**滑动顺序**，不是「一眼就能看到」。
+⚠️ **RSS CLI 的 `--issue` 改成具名键**（2026-12-01 独立审阅抓出来的）：
+原来是位置参数（`日期:见闻,见她,见笑,见报,听乐,看片`），**跟 tab 顺序耦合** ——
+改一次顺序就会把两个 tab 的条数**静默对调**（数目都是合法数字，RSS 概览看上去完全正常，
+但「看片 550 · 听乐 435」其实是反的，**不会报任何错**）。
+现在只收具名键（`日期:见闻=30,见她=72,...,看片=550,听乐=435`），
+老的位置参数写法**直接报错**（宁可报错让人改命令，也不悄悄产出反的条数）。
+
+#### ⚠️ 「改了 tab 顺序」**不能**用 `--keep-manifest`（静默回退的坑）
+
+tab 栏的顺序**就存在 manifest 里** → 改 tab 顺序 = 改 manifest → **不是「只改前端」**。
+
+以前这里是个**静默失败**：`--keep-manifest` 的闸门只比图片（`diffImageTabs` 只看 `isMediaTab`，
+而看片/听乐是 `type:'rank'` 的**文本型 tab**）→ 换序**不产生任何 diff** → 闸门放行 →
+`manifest = keptManifest` 把新生成的 manifest 整个换回线上旧版本 → **顺序被静默回退**：
+构建成功、护栏全绿、页面照常发布，用户看到的还是旧顺序，**没有任何线索指向原因**。
+
+现在 keep-manifest 的闸门**也比 tab 顺序**：不一致就**拒绝构建**并说明「这不是只改前端」
+（`tools/test-keep-manifest.mjs` 第 6 幕真跑一遍：把临时工程里的构建脚本改成反过来 → 必须被拒）。
 
 ### 二、首页「添加到桌面」提示 + 操作动画
 
@@ -709,6 +731,13 @@ const watchList = [...followSchedule, ...movieList, ...videoList, ...followEvent
 3. **面板是滚动容器 → 要加 `overscroll-behavior-x: contain`** ——
    跟 `.tabs`、`.chips` 同一套规矩（横向越界不许再往上传，
    上传 = 根横向越界 = 浏览器回退 = 「右滑一下就退出网页」）
+4. **安卓微信的第二幕少了一组 CSS 变量**（`.it-enter-dots.it-tap-dots`）——
+   第二幕在安卓上还是点右上角的 ⋮（手指原地再点一下，不移动），
+   跟 iOS 第二幕「从 ⋮ 滑到分享键」不是同一组落点，不能复用。
+   少这一条 → `var(--fx0)` 取不到值 → `left/top` 退回 `auto` →
+   **手指从元素静态位置升起，轨迹是乱的**（2026-12-01 独立审阅抓出来的，
+   Playwright + Chrome 实测 `--fx0=""`）。
+   → 落点变量必须**每个 (enter, tap) 组合都有**，护栏里逐幕量 computed 值
 
 #### 直达版块（用户点名要的那半）
 
@@ -725,7 +754,7 @@ iPhone 能在每个版块各加一个图标。文案里要说清这个差别。
 
 #### 护栏
 
-`tools/test-install-tip.mjs`（**45 项**）：静态（关键节点 / 绝对地址 / 两条 standalone 判定 /
+`tools/test-install-tip.mjs`（**49 项**）：静态（关键节点 / 绝对地址 / 两条 standalone 判定 /
 localStorage / beforeinstallprompt / **CSS 关键帧而不是 WAAPI** / prefers-reduced-motion 降级 /
 **菜单里的真实项目** / **微信是两幕** / **没有嵌套 button**）
 + 真浏览器（首次自动展开 / 点「知道了」收起并记住 / 再进不再自动展开 /
@@ -941,7 +970,7 @@ localStorage / beforeinstallprompt / **CSS 关键帧而不是 WAAPI** / prefers-
 | `test-news-taxonomy.mjs` | 40 | 见报分类表 + 归属计算 |
 | `test-news-taxonomy-mutate.mjs` | 6 组变异 | 改坏分类逻辑必须被抓住 |
 | `test-build-taxonomy.mjs` | 32 | 真在临时目录跑构建，验 manifest 分类 + **`/archive/` 日期索引必须包含最新一期** + **日期条目必须带 `class="row"`（卡片样式才生效）** + **tab 栏顺序**（真读产物 manifest：见闻·见她·见笑·见报·看片·听乐 + 「看片」在「听乐」前） + **分类名从 taxonomy 真相源按 key 取**（本副本的分类名跟母本不同：智能 vs AI、深度 vs 深度阅读，写死就是假红） |
-| `test-keep-manifest.mjs` | 26 | `--keep-manifest` 行为 |
+| `test-keep-manifest.mjs` | 34 | `--keep-manifest` 行为：**内容字节不变** / 源图被动过**必须拒绝** / **改了 tab 顺序也必须拒绝**（2026-12-01 加 —— 闸门原来只比图片，看片/听乐是文本型 tab → 换序不产生 diff → 闸门放行 → **顺序被静默回退**：构建成功、护栏全绿、用户看到的还是旧顺序）。⚠️ 第 6 幕改的是**临时工程里**的构建脚本副本（真文件一个字节都不碰，也就没有并发构建互踩的问题），跑完还原 |
 | `test-retag.mjs` | 39 | **`--retag` 往期重分**：条数一致 / **除 tag·tags 外逐字段深比较 + 字段顺序都不变** / tag == 新 taxonomy 里该源的分类 / tags[0] == tag / 分类列表按固定顺序重算 / 无残留旧分类名 / **照片 tab 整 tab 逐字节相同** / index.html 引用新 manifest + 旧 manifest 被删 / 页面壳未换版 / 根页面引用同步 / **published/ 一个字节没动** / **漏配源 → exit 1 且点名该源、不写出任何 manifest** / 三道闸门（与 `--keep-manifest` 互斥 / 缺 `--date` / 缺旧 manifest）。**5 组变异全部有牙齿**：不重算分类→红5 / 丢 desc→红2 / 不删旧 manifest→红1 / 丢照片 tab→红3 / 去预校验→红1 |
 | `test-contract.mjs` | 23 | 跨文件契约：白名单 / R2 key / 栏目中文名 / 三处正则一致 |
 | `test-news-ui.mjs` | 116 | 见报 tab 前端（无「全部」chip、默认选第一分类、**关键词搜索**：标题/来源/摘要、AND 三维度、计数提示、**可选配图**：有 img 才渲染、懒加载、不影响照片 tab、375px 不溢出） |
@@ -969,7 +998,7 @@ localStorage / beforeinstallprompt / **CSS 关键帧而不是 WAAPI** / prefers-
 | `test-night-dashboard-mutate.mjs` | 17 组变异 | 改坏**解析层、HTTP 层和 toast 的 AUMID 归位**都必须被抓住（剥 BOM / 时间戳正则 / 跨零点 / 负耗时 / 分组 / median / allowWrite 顺序 / by:manual / 绑 0.0.0.0 / 读整份日志 / **AUMID 字面量搬回 notify.ps1** / **common.ps1 里的 Get-ToastAumid 被改名** / **删掉结果码排除** / **guard 放行非本机** / **409 那道门失效**） |
 | `test-viewer-zoom.mjs` | 31 | **大图查看器的缩放**（2026-11-26 加，用户反馈「见笑的图无法放大」）：**双击放大/还原**（2.5×）+ **双指捏合**（合成 touch，CDP 多指通道）+ **桌面滚轮**（夹在 1×~4×）+ **放大后单指拖动 = 平移**（**不切图**）+ **平移有边界** + **放大态单击 = 还原**（不关闭）+ **1× 老行为不坏**（横向滑动切图 / 单击关闭）+ 静态断言（`touch-action:none` / `transform-origin:center` / 提示写了「双击放大」/ `FULL_MAX_W=1920`）。⚠️ **每组场景都从「关掉再打开」开始** —— 不隔离的话一条变异的连锁反应会把后面断言一起带偏 |
 | `test-viewer-zoom-mutate.mjs` | 12 组变异 | 改坏缩放必须被抓住（捏合分支失效 / 缩放上下限 / 双击判定 / 单击延后 / 平移边界 / 放大态提前 return / 倍数徽标 / `touch-action` / `transform-origin` / 提示文案 / 大图上限）
-| `test-back-gesture.mjs` | 17 | **「一滑就退出网页」的护栏**（2026-11-26 加，用户反馈「返回手势容易退出网页」）：静态断言（三处 `overscroll-behavior-x` 声明在不在，**锚行首**）+ 真浏览器 computed style（规则真生效、选择器没写错）+ **滚动链本体**（chips 顶到头再往外拖，**文档不能被带着横向滚**）+ 查看器横向拖动**被 preventDefault 接管** / 纵向拖动**不被拦**（别把系统行为挡掉）/ 横向拖动**仍然切图**（老行为不坏）+ **返回陷阱**（打开大图压一条历史 → 按返回**先关大图、页面不退出** / 关掉大图把陷阱收回 → 下一次返回照旧正常退出 / **陷阱不困人**：关掉大图后按返回页面真退出去）。⚠️ 陷阱那几组用**独立页面**跑 —— 陷阱失效时 `history.back()` 会把页面真的退走，放在共用页面上会把前面几组断言一起带偏 |
+| `test-back-gesture.mjs` | 18 | **「一滑就退出网页」的护栏**（2026-11-26 加，用户反馈「返回手势容易退出网页」）：静态断言（三处 `overscroll-behavior-x` 声明在不在，**锚行首**）+ **通用规则：凡是横向滚得动的容器，规则块里都必须有 `overscroll-behavior-x: contain`**（2026-12-01 加 —— 逐个点名会漏掉后来新增的容器，「添加到桌面」那个教学面板就是这么漏掉的；⚠️ `overflow-y` 一旦不是 visible，`overflow-x` 的 visible 会被**算成 auto** → 纵向能滚的容器横向同样滚得动）+ 真浏览器 computed style（规则真生效、选择器没写错）+ **滚动链本体**（chips 顶到头再往外拖，**文档不能被带着横向滚**）+ 查看器横向拖动**被 preventDefault 接管** / 纵向拖动**不被拦**（别把系统行为挡掉）/ 横向拖动**仍然切图**（老行为不坏）+ **返回陷阱**（打开大图压一条历史 → 按返回**先关大图、页面不退出** / 关掉大图把陷阱收回 → 下一次返回照旧正常退出 / **陷阱不困人**：关掉大图后按返回页面真退出去）。⚠️ 陷阱那几组用**独立页面**跑 —— 陷阱失效时 `history.back()` 会把页面真的退走，放在共用页面上会把前面几组断言一起带偏 |
 | `test-back-gesture-mutate.mjs` | 7 组变异 | 改坏越界防护必须被抓住（tab 栏 contain 没了 / chip contain 没了 / 根上 none 没了 / 查看器横向不接管了 / **陷阱不压历史** / **popstate 条件写反** / **关大图时不收回陷阱**）。⚠️ `.tabs` 和 `.chips` 两处声明**字面一样** → 变异锚点必须带上各自那段注释，否则命中 2 次；同理 `if (viewer.hidden) return;` 在 app.js 里出现两次（键盘处理器 + popstate 处理器），B6 的锚点要带上下一行 `trapId = 0;` 才唯一 |
 
 | `test-night-hardening.mjs` | 46 | 2026-11-25 那轮夜间加固的契约：告警下沉（`Send-Alert` 在 common.ps1 / 失败才发 / 通知失败不掀翻主流程）+ 看门狗（`.done` 判定 / exit≠0 不重复告警 / `.cmd` 纯 ASCII 无 pause / 参数透传）+ 抓图总预算（**每个源都查**）+ pHash 增量缓存（**mtime+size 都要比** / 原子写盘 / 新图登记进缓存 / **改模块级标志位的函数必须有 `global` 声明**）+ RSS 换源（**V2EX 官方 / NYT中文+法广中文走 bestblogs / DW 中文已删 / 不许加回用户移除过的源**）+ 日志轮转（切历史不删文件 / 夜间流程最后调）。第 7 组（计划任务属性）**只在传 `SCHED_SETTINGS_FILE` 时才断言**，否则跳过 |
@@ -981,9 +1010,9 @@ localStorage / beforeinstallprompt / **CSS 关键帧而不是 WAAPI** / prefers-
 | `test-pwa-mutate.mjs` | 51 组变异 | 改坏 PWA 护栏必须被抓住（display 删了 / scope 改窄 / start_url 塞口令 / sw 不认哈希资源 / **sw 开始缓存 /img/** / build 不拷 / 拷贝通道少拷一个 / 删 manifest link / apple-touch-icon 改回 JPEG / **/assets/ 改回白名单** / **守卫写成 return cacheFirst(req)** / **守卫前插宽泛 .jpg 规则** / **守卫掏空（洞 A）** / **字符串里先出现 'return;'（洞 B）** / **守卫改窄 + 宽泛规则（组合）** / app.js 不注册 SW / theme_color 被改色 / **POST 守卫写成 return cacheFirst(req)** / **守卫前插 .webp 宽泛规则**（生产图片代理只吐 .webp，这条规则会把真图全缓存）/ **build.mjs 拷进日期目录**（产物根层 404 = PWA 静默失效、根本装不上）/ **pwa-192.png 换成 512 那张** / **manifest 内容是 JSON 的 null** / **注释里放诱饵调用 + 真实调用拷进子目录** / **publishedRoot 被重绑到子目录** / **PNG 被截断**（IHDR 完整但数据没了 → 不是一张能显示的图）/ **PNG 路径变成目录**（护栏必须**红**，不能崩）/ **拷贝目标 = published/<日期>/assets** / **拷贝目标写死成绝对字面量**（不许往任意路径写文件）/ **拷贝通道不再拒绝日期目录** / **删掉护栏里的一条断言**（自指盲区，靠清单对账抓）/ **登记表少登记一条** / **别名导入（import as cp）** / **可选调用 `?.()`** / **模板串插值里的真调用** / **同名标识符的作用域遮蔽（良性绑定在前、恶性在后）** / **resolvePublishedRoot 的默认分支被改坏** / **同名 function 声明（最后一个赢）** / **同后缀的别的函数（mycopyPwaFiles）** / **`_headers` 拷进日期目录（Pages 只从发布根读它）** / **跨文件复合变异：build.mjs 的默认发布根改坏 + 分析器的「默认发布根对不对」标志改成恒真**（两边一起坏 → 护栏只能靠**自己算的期望值**抓住它；只坏一边是**空变异**，护栏本来就抓得住）），**46 组被抓住**；另有 **5 组「合法重构 / 惰性代码 → 应当仍然全绿」**（字符串里的诱饵调用 / 字符串里的绑定 / 局部变量 / `path.join(publishedRoot, '')` / `resolvePublishedRoot()`）必须**一条红都没有** —— **51/51 符合预期**。⚠️ PNG 是**二进制目标**（按字节快照与还原，不能按 utf8 文本读写；**被换成目录时要先删目录再写回**，否则还原会静默失败、后面每组都带着脏 PNG 跑）；套件**跑前查脏**（目标文件必须与 git HEAD 一致）+ **跟 git HEAD 比还原**（不是跟启动快照比）+ 还要跟**启动快照逐字比**（归一化 CRLF 会看不见纯换行损坏）+ 护栏必须**跑完**（输出有统计行），否则期望绿会真空变绿；另有**基线行数核对**（未变异的树上必须报满 29 行断言 —— 兜住「护栏自己少报」的自指盲区）；**第四轮新增 3 组**：`_headers` 被删 / `_headers` 不拷到产物根层 / activate 改回「同源缓存全删」；**第五轮新增 3 组**：判据改成恒真（m7）/ 运行期复核改回复用 `resolvePublishedRoot()` / `resolvePublishedRoot` 换写法 + 默认分支改坏。⚠️ **计划正文的同步脚本必须幂等**（`sync-plan-text.mjs`）：追加型替换的 `from` 一直留在文档里 → 不做幂等处理就**每跑一次追加一遍**（2026-11-29 真发生过：同一段说明被复制成 8 份 / 21 份，而只查「在不在」的检查脚本**查不出来** → 静默污染，计划正文被撑到 3865 行）→ 现在「`to` 整块已在文档里」就跳过，且追加型锚点**必须恰好命中一次**（否则抛错停下来）；`check-plan-text-sync.mjs` 额外数**次数** —— 每个被脚本插入的块，正文里必须**恰好一份** |
 | `test-pwa-build.mjs` | 5 | **行为层**护栏（第三轮新增）：**真跑一次构建**（`--out` 到系统临时目录 + `--no-rss` + `--no-convert`，约 60 秒/次），验 ① manifest.json / sw.js 落在**产物根层** ② 拷贝目标改成子目录时**构建必须失败**（拷贝通道自己挡掉） ③ 连 ctx 一起撒谎时**运行期复核挡掉**（拷完立刻**独立算出**发布根再复核落点 —— **不复用** `resolvePublishedRoot()`，否则两者一起错；不在根层就构建当场失败）。⚠️ **静态护栏再强也只是「提前发现」** —— 总有它看不见的写法（别名导入 / 可选调用 / 命名空间成员 / 作用域遮蔽……）；这一道不看调用怎么写，只看**结果**。④ build.mjs 篡改后**还原干净**（逐字校验）⑤ **`_headers` 也落在产物根层**（Pages 只从发布根读它，放日期目录里等于没放）。⚠️ 慢（一次构建约 60 秒），所以**独立成套**，不进变异套件。⚠️ **跳过时 exit 2**（跳过不算通过）。⚠️ **跑它的时候不许有别的构建在跑** —— 它会**原地篡改** `tools/build.mjs` 再还原，并发构建会互踩（假红），硬杀还会把篡改态的 build.mjs 留在工作区。⚠️ **它会写真实 `R2_LOCAL`** —— 所以构建命令必须带 `--no-rss-images`（`--no-rss` **挡不住见报配图流水线**：它会把 `R2_LOCAL/<日期>/rss/` 裁成本轮产出，把已发布 manifest 引用、但本轮没重新产出的缩略图**删掉** —— 实测删过 140 个）。⚠️ 还原只挂 `process.on('exit')` 不够 → **信号处理器（SIGINT/SIGTERM/SIGHUP）也要挂**，否则被硬杀就把变异态留在工作区 |
 
-**合计 ≈1329 项断言**（不含 116 组变异、24028 文件对照）。改完代码至少跑相关的那几套。
+**合计 ≈1342 项断言**（不含 116 组变异、24028 文件对照）。改完代码至少跑相关的那几套。
 
-| `test-install-tip.mjs` | 45 | **「添加到桌面」提示与操作动画**（2026-12-01 新建）：静态（关键节点 / **直达链接用 `{{SITE_URL}}` 占位符**（相对地址分享出去别人点不开）/ 两条 standalone 判定 / localStorage 记忆 / beforeinstallprompt / **动画走 CSS 关键帧而不是 WAAPI**（微信 X5 对 WAAPI 支持很差）/ prefers-reduced-motion 降级 / **菜单里的真实项目**（Safari「添加到主屏幕」、微信「在浏览器打开」）/ **微信是两幕** / **提示条里没有嵌套 button**）+ 真浏览器（首次自动展开 / 点「知道了」收起并记住 / 再进不再自动展开 / 模拟 `display-mode: standalone` 整块不显示 / 直达链接跟着 tab 变 / 微信 UA 与安卓 UA 的步骤文案 / **动画真的在跑**）。⚠️ 第一版把面板做成浮层 → **挡住下面的点击**（`test-news-ui` 报 intercepts pointer events）且挂在 sticky 提示条下会**永远压着内容** → 改成在正常流里把内容顶下去 |
+| `test-install-tip.mjs` | 49 | **「添加到桌面」提示与操作动画**（2026-12-01 新建）：静态（关键节点 / **直达链接用 `{{SITE_URL}}` 占位符**（相对地址分享出去别人点不开）/ 两条 standalone 判定 / localStorage 记忆 / beforeinstallprompt / **动画走 CSS 关键帧而不是 WAAPI**（微信 X5 对 WAAPI 支持很差）/ prefers-reduced-motion 降级 / **菜单里的真实项目**（Safari「添加到主屏幕」、微信「在浏览器打开」）/ **微信是两幕** / **提示条里没有嵌套 button**）+ 真浏览器（首次自动展开 / 点「知道了」收起并记住 / 再进不再自动展开 / 模拟 `display-mode: standalone` 整块不显示 / 直达链接跟着 tab 变 / 微信 UA 与安卓 UA 的步骤文案 / **动画真的在跑**）。⚠️ 第一版把面板做成浮层 → **挡住下面的点击**（`test-news-ui` 报 intercepts pointer events）且挂在 sticky 提示条下会**永远压着内容** → 改成在正常流里把内容顶下去。⚠️ **安卓微信的第二幕少了一组 CSS 变量**（`.it-enter-dots.it-tap-dots`）→ `var(--fx0)` 取不到值 → 手指从元素静态位置升起、轨迹是乱的（2026-12-01 独立审阅抓出来的） |
 
 | 工具 | 用途 |
 |---|---|

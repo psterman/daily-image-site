@@ -43,6 +43,11 @@ export const FEED_CN_NAMES = {
 /** 数量在概览里的固定顺序（跟页面上 6 个 tab 的顺序一致）。 */
 const COUNT_KEYS = Object.keys(FEED_CN_NAMES);
 
+/** 中文名 → key（给 CLI 的具名键用）。 */
+const FEED_KEY_BY_CN = Object.fromEntries(
+  Object.entries(FEED_CN_NAMES).map(([k, cn]) => [cn, k])
+);
+
 /**
  * XML 非法控制字符（XML 1.0 规定这些字符连转义都不能写）。
  * 见报的摘要是从别的站点抓来的，偶尔会带这种字符 —— 留着整份 feed 就是坏的。
@@ -185,22 +190,46 @@ function parseArgs(argv) {
   return out;
 }
 
-/** --issue 的格式：日期:见闻,见她,见笑,见报,听乐,看片 */
+/**
+ * --issue 的格式：日期:见闻=30,见她=72,见笑=80,见报=369,看片=550,听乐=435
+ *
+ * ⚠️ **必须用具名键，不能用位置参数**（2026-12-01 独立审阅抓出来的）：
+ * 位置参数一旦跟 tab 顺序耦合，改一次顺序就会把两个 tab 的条数**静默对调** ——
+ * 数目都是合法数字，产出的 RSS 概览看上去完全正常，但「看片 550 · 听乐 435」
+ * 其实是反的，而且**不会报任何错**。具名键跟顺序无关，改顺序也换不掉。
+ *
+ * 老的「日期:30,72,80,369,550,435」写法现在**直接报错**（不静默转换）——
+ * 宁可报错让人改命令，也不能悄悄产出反的条数。
+ */
 function parseIssue(text) {
   const s = String(text || '');
   const i = s.indexOf(':');
-  if (i < 0) throw new Error(`--issue 格式应为 日期:数量1,数量2,...，收到：${s}`);
+  if (i < 0) throw new Error(`--issue 格式应为 日期:见闻=30,见她=72,...（具名键），收到：${s}`);
   const date = s.slice(0, i).trim();
   if (!date) throw new Error(`--issue 缺日期：${s}`);
-  const nums = s
-    .slice(i + 1)
-    .split(',')
-    .map((x) => Number(x.trim()));
   const counts = {};
-  COUNT_KEYS.forEach((key, idx) => {
-    const v = nums[idx];
-    if (Number.isFinite(v)) counts[key] = v;
-  });
+  for (const part of s.slice(i + 1).split(',')) {
+    const p = part.trim();
+    if (!p) continue;
+    const eq = p.indexOf('=');
+    if (eq < 0) {
+      throw new Error(
+        `--issue 必须是具名键（见闻=30,见她=72,...），收到位置参数「${p}」—— ` +
+        '位置参数跟 tab 顺序耦合，改顺序会把两个 tab 的条数静默对调，所以不收'
+      );
+    }
+    const name = p.slice(0, eq).trim();
+    const key = FEED_KEY_BY_CN[name] || (FEED_CN_NAMES[name] ? name : null);
+    if (!key) {
+      throw new Error(
+        `--issue 里的「${name}」不是已知 tab（已知：${Object.values(FEED_CN_NAMES).join('、')}）`
+      );
+    }
+    const raw = p.slice(eq + 1).trim();
+    const v = Number(raw);
+    if (!Number.isFinite(v)) throw new Error(`--issue 里「${name}」的条数不是数字：${raw}`);
+    counts[key] = v;
+  }
   // pubDate 用**期号当天**（UTC 零点），不是构建当时 ——
   // 否则同一个期号每次跑出来的 pubDate 都不一样，排序也没意义。
   return { date, pubDate: new Date(`${date}T00:00:00Z`), counts };
@@ -210,7 +239,9 @@ function main() {
   const args = parseArgs(process.argv);
   if (args.help || !args.siteUrl || !args.issues.length) {
     console.log(`用法：
-  node tools/build-feed.mjs --site-url "<站点地址>" --issue "<日期>:<见闻>,<见她>,<见笑>,<见报>,<听乐>,<看片>" [--issue ...]
+  node tools/build-feed.mjs --site-url "<站点地址>" --issue "<日期>:见闻=30,见她=72,见笑=80,见报=369,看片=550,听乐=435" [--issue ...]
+
+  --issue 用**具名键**（不收位置参数 —— 位置参数跟 tab 顺序耦合，改顺序就静默对调）
 
   --title <s>   站点标题，默认 每日图片站
 `);

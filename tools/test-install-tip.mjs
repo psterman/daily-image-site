@@ -435,6 +435,72 @@ try {
     );
     await ctx.close();
   }
+
+  /* ── 5e) 微信的第二幕：手指的起手位置必须有值 ────────────────
+     2026-12-01 独立审阅抓出来的真缺陷：
+     安卓微信的第二幕类名是 `it-tap-dots it-enter-dots`，
+     而 CSS 里**少了一组** `.it-enter-dots.it-tap-dots`
+     → var(--fx0) 取不到值 → left/top 退回 auto
+     → 手指从元素静态位置升起，轨迹是乱的。
+     这条断言盯的是「每一幕的四个落点变量都得有值」，
+     不管是哪个平台、哪一幕。 */
+  for (const w of [
+    {
+      name: 'iOS',
+      ua:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 ' +
+        '(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.40(0x18002823) NetType/WIFI Language/zh_CN',
+    },
+    {
+      name: '安卓',
+      ua:
+        'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+        'Chrome/120.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.40',
+    },
+  ]) {
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      userAgent: w.ua,
+    });
+    const p = await ctx.newPage();
+    await p.goto(base);
+    // 首次访问会自动展开；万一没展开（localStorage 记过）就点一下提示条
+    if (!(await p.locator('#installTipPanel').isVisible().catch(() => false))) {
+      await p.locator('#installTipBar').click().catch(() => {});
+    }
+    // 等第二幕（第一幕 4 秒）
+    let cls = '';
+    try {
+      await p.waitForFunction(
+        () => (document.getElementById('itStage')?.className || '').indexOf('it-enter-dots') >= 0,
+        null,
+        { timeout: 9000 }
+      );
+      cls = await p.evaluate(() => document.getElementById('itStage').className);
+    } catch {
+      /* 没等到就留着空字符串，断言会红 */
+    }
+    check(
+      `微信（${w.name}）有第二幕（从 ⋮ 移过去那一幕）`,
+      cls.indexOf('it-enter-dots') >= 0,
+      cls
+    );
+    const vars = await p.evaluate(() => {
+      const el = document.getElementById('itStage');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      const g = (n) => (cs.getPropertyValue(n) || '').trim();
+      return { fx0: g('--fx0'), fy0: g('--fy0'), fx1: g('--fx1'), fy1: g('--fy1') };
+    });
+    check(
+      `微信（${w.name}）第二幕的手指落点变量都有值（--fx0/--fy0/--fx1/--fy1）`,
+      !!(vars && vars.fx0 && vars.fy0 && vars.fx1 && vars.fy1),
+      JSON.stringify(vars)
+    );
+    await ctx.close();
+  }
 } finally {
   await browser.close();
   server.close();

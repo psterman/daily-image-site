@@ -86,7 +86,9 @@
 
      放在 header **外面**：header 里的 .tab-ink 是 position:absolute; bottom:0
      相对 header 定位的，header 里多插一段会把指示条顶到提示条底下。
-     提示条自己 sticky（top 由 JS 设成 header 的高度），滚下去还在。 -->
+     提示条**不 sticky** —— 它在正常流里，面板也进正常流把内容顶下去。
+     浮着 / sticky 的话面板会一直压着下面的内容，用户永远够不到下半屏
+     （2026-12-01 第一版真踩过：test-news-ui 报 intercepts pointer events）。 -->
 <div class="install-tip" id="installTip" hidden>
   <div class="install-tip-bar">
     <button class="install-tip-toggle" id="installTipBar" type="button" aria-expanded="false" aria-controls="installTipPanel">

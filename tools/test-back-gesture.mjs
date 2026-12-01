@@ -165,6 +165,32 @@ check('静态：.tabs 规则里有 overscroll-behavior-x: contain',
   /^[ \t]*overscroll-behavior-x:[ \t]*contain[ \t]*;/m.test(tabsBlock), tabsBlock.slice(0, 160));
 check('静态：.chips 规则里有 overscroll-behavior-x: contain',
   /^[ \t]*overscroll-behavior-x:[ \t]*contain[ \t]*;/m.test(chipsBlock), chipsBlock.slice(0, 160));
+
+/* 通用规则（2026-12-01 独立审阅补的）：**凡是横向滚得动的容器**，
+   规则块里都必须有 overscroll-behavior-x: contain。
+   逐个点名（.tabs / .chips）会漏掉后来新增的容器 ——
+   「添加到桌面」那个教学面板（.install-tip-panel）就是这么漏掉的。
+   ⚠️ overflow-y 一旦不是 visible，overflow-x 的 visible 会被**算成 auto**
+   （CSS Overflow 3）→ 纵向能滚的容器，横向同样滚得动，一样要挡。 */
+{
+  const offenders = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(css))) {
+    const sel = m[1].trim().replace(/\s+/g, ' ');
+    const body = m[2];
+    const scrollsH =
+      /^[ \t]*overflow-x:[ \t]*(auto|scroll)[ \t]*;/m.test(body) ||
+      /^[ \t]*overflow:[ \t]*(auto|scroll)[ \t]*;/m.test(body) ||
+      /^[ \t]*overflow-y:[ \t]*(auto|scroll|hidden|clip)[ \t]*;/m.test(body);
+    if (!scrollsH) continue;
+    if (!/^[ \t]*overscroll-behavior-x:[ \t]*contain[ \t]*;/m.test(body)) {
+      offenders.push(sel.slice(0, 80));
+    }
+  }
+  check('静态：所有横向滚得动的容器都带 overscroll-behavior-x: contain',
+    offenders.length === 0, offenders.join(' | '));
+}
 check('静态：查看器 1× 横向拖动分支有 preventDefault（页面接管手势）',
   /Math\.abs\(dx\)\s*>\s*Math\.abs\(dy\)[^\n]*\n?[^\n]*preventDefault/.test(js) ||
   /preventDefault\(\);\s*\n[^\n]*\/\*[^*]*\*\/\s*\n?[^\n]*moved = true/.test(js) ||

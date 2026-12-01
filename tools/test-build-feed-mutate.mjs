@@ -153,7 +153,7 @@ const MUTANTS = [
     env: 'BUILD_FEED_MJS',
     file: 'build-feed.mjs',
     src: FEED_SRC,
-    from: "    '  <description>见闻 / 见她 / 见笑 图片，见报热榜，听乐与看片榜单，每日一阅。</description>',",
+    from: "    '  <description>见闻 / 见她 / 见笑 图片，见报热榜，看片与听乐榜单，每日一阅。</description>',",
     to: "    '  <description>三栏图片，见报热榜，每日一阅。</description>',",
     expectFail: ['channel 的 description 里不再出现「三栏」（站点已经 6 个 tab）'],
     expectGreen: [

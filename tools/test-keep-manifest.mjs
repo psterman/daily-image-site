@@ -65,11 +65,24 @@ function buildModuleList() {
   while (queue.length) {
     const f = queue.pop();
     if (!/\.mjs$/.test(f)) continue;
-    const src = fs.readFileSync(path.join(SITE, 'tools', f), 'utf8');
+    // lib/ 下的模块跟 tools/ 平级，用前缀区分（下面拼路径时要用）
+    const rel = f.startsWith('lib/') ? f : path.join('tools', f);
+    const src = fs.readFileSync(path.join(SITE, rel), 'utf8');
     for (const m of src.matchAll(/from\s+['"]\.\/([\w.-]+)['"]/g)) {
-      if (!mods.has(m[1])) {
-        mods.add(m[1]);
-        queue.push(m[1]);
+      const dep = f.startsWith('lib/') ? 'lib/' + m[1] : m[1];
+      if (!mods.has(dep)) {
+        mods.add(dep);
+        queue.push(dep);
+      }
+    }
+    // tools/ 下的模块还会 import ../lib/*.mjs —— 本副本的 lib/ 布局跟母本不一样，
+    // 母本把工具全摊在 tools/ 下、没有 lib/，所以那边的扫描器只认 './xxx.mjs' 就够。
+    // 这里不一起扫，临时工程里就少一个文件 → 构建报 ERR_MODULE_NOT_FOUND（整个测试红）。
+    for (const m of src.matchAll(/from\s+['"]\.\.\/lib\/([\w.-]+)['"]/g)) {
+      const dep = 'lib/' + m[1];
+      if (!mods.has(dep)) {
+        mods.add(dep);
+        queue.push(dep);
       }
     }
   }
@@ -83,7 +96,10 @@ function setupProject() {
 
   // 构建脚本 + 它 import 的模块（清单从 import 语句扫出来，不会漏）
   for (const f of buildModuleList()) {
-    fs.copyFileSync(path.join(SITE, 'tools', f), path.join(TMP, 'tools', f));
+    const rel = f.startsWith('lib/') ? f : path.join('tools', f);
+    const dest = path.join(TMP, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(SITE, rel), dest);
   }
   const cfg = path.join(SITE, 'tools', 'rss.config.json');
   if (fs.existsSync(cfg)) fs.copyFileSync(cfg, path.join(TMP, 'tools', 'rss.config.json'));
@@ -131,8 +147,36 @@ function writeHeadlines(srcDir, titles) {
   );
 }
 
-/* --------------------------------------------------------------- 跑构建 */
+/**
+ * 造榜单数据（2026-12-01 加）。
+ *
+ * 为什么这个测试也要造榜单：tab 栏的顺序（看片在听乐前面）**只存在于 manifest
+ * 的 tabs 数组顺序**里。要验「改了顺序之后 --keep-manifest 必须拒绝」，
+ * 已发布的 manifest 里就必须真的有看片 / 听乐两个 tab —— 只有图片 tab 的
+ * manifest 比不出顺序。
+ * 数据是假的、条数各 1 条；封面不给（cover 留空 → 不下载、不转码，全程不联网）。
+ */
+function writeRank(srcDir) {
+  const item = (title, tag) => ({
+    title,
+    link: `https://example.com/${encodeURIComponent(title)}`,
+    source: '测试源',
+    tag,
+    tags: [`@1:${tag}`],
+  });
+  fs.writeFileSync(
+    path.join(srcDir, `rank_${DATE}.json`),
+    JSON.stringify({
+      music: [item('测试歌曲', '中文榜')],
+      movie: [item('测试电影', '电影')],
+      video: [],
+      errors: [],
+    }, null, 2),
+    'utf8'
+  );
+}
 
+/* --------------------------------------------------------------- 跑构建 */
 function runBuild(extra = []) {
   const args = [
     path.join(TMP, 'tools', 'build.mjs'),
@@ -231,6 +275,46 @@ function main() {
   const r5 = runBuild();
   ok(r5.code === 0, `构建成功（exit=${r5.code}）`);
   ok(r5.out.includes('头条 3 条'), '普通构建读到了新增的内容（说明第 3 步的差异是真的）');
+
+  section('第 6 次构建：改了 tab 顺序，--keep-manifest 必须拒绝（不能静默沿用旧顺序）');
+  {
+    // 前提：已发布的 manifest 里要有榜单 tab —— 顺序比对才有东西可比
+    writeRank(path.join(TMP, 'imageroot', 'src', DATE));
+    const r6 = runBuild();
+    ok(r6.code === 0, `加了榜单数据后构建成功（exit=${r6.code}）`);
+    const m6 = manifestBytes();
+    let keys6 = [];
+    try {
+      keys6 = JSON.parse(
+        m6.toString('utf8').replace(/^window\.__DAILY_MANIFEST__=/, '').replace(/;\s*$/, '')
+      ).tabs.map((t) => t.key);
+    } catch { /* 解析不了就留着空数组，断言会红 */ }
+    ok(keys6.includes('movie') && keys6.includes('music'), '已发布的 manifest 里有看片 / 听乐', keys6);
+    ok(
+      keys6.indexOf('movie') >= 0 && keys6.indexOf('music') >= 0 &&
+      keys6.indexOf('movie') < keys6.indexOf('music'),
+      '已发布的 manifest 里「看片」在「听乐」前面', keys6
+    );
+
+    /* 把**临时工程**里的构建脚本改成「反过来」——
+       只有临时副本被改（真文件一个字节都不碰，也就没有并发构建互踩的问题）。
+       这是「代码改了 manifest 的生成逻辑」在 keep-manifest 路径下的等价物。 */
+    const tmpBuild = path.join(TMP, 'tools', 'build.mjs');
+    const origBuild = fs.readFileSync(tmpBuild, 'utf8');
+    const anchor = '  if (keptManifest) {\n    const diffs';
+    ok(origBuild.split(anchor).length - 1 === 1, '临时构建脚本里 keep-manifest 闸门的锚点唯一');
+    fs.writeFileSync(
+      tmpBuild,
+      origBuild.replace(anchor, '  manifest.tabs.reverse();\n' + anchor),
+      'utf8'
+    );
+    const r7 = runBuild(['--keep-manifest']);
+    ok(r7.code !== 0, `构建被拒绝（exit=${r7.code}）`);
+    ok(r7.out.includes('tab 顺序跟已发布的 manifest 对不上'), '报出了「tab 顺序对不上」');
+    ok(r7.out.includes('这不是「只改前端」'), '说清了为什么拒绝');
+    fs.writeFileSync(tmpBuild, origBuild, 'utf8');   // 还原
+    ok(fs.readFileSync(tmpBuild, 'utf8') === origBuild, '临时构建脚本已还原');
+  }
 
   section('publish.ps1 的接线');
   {

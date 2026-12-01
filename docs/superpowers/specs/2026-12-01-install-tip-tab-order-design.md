@@ -36,6 +36,19 @@ manifest 的 `tabs` 压入顺序（`tools/build.mjs`）：
 | `tools/test-build-feed.mjs` | L87-90 | `EXPECTED_KEYS` / `EXPECTED_SUMMARY` 跟着换 | 这两行写死的就是旧顺序。**产品变更引起的期望值变更，断言强度不变**（仍然逐个比顺序） |
 | `tools/build.mjs` | L2281 | 根页 `pageDesc`：`见闻 · 见她 · 见笑 · 见报 · 看片 · 听乐，每日一阅。` | meta description 里的栏目顺序 |
 | `tools/build-feed.mjs` | L145 | channel description：`…见报热榜，看片与听乐榜单，每日一阅。` | 同上 |
+| `tools/test-build-feed-mutate.mjs` | L156 | 变异体的 `from:` 锚点跟着换 | ⚠️ **2026-12-01 独立审阅补上的**：漏了它 → 脚本在第 6 个变异体就 exit 1（「锚点在原文件里找不到 —— 脚本过期了」）→ 后面 5 个变异根本没跑，**「证明护栏有牙齿」那道闸门整个失效** |
+
+### 1.2.1 ⚠️ 「改了 tab 顺序」不能用 `--keep-manifest`（静默回退）
+
+tab 栏的顺序**就存在 manifest 的 `tabs` 数组顺序**里 → 改 tab 顺序 = 改 manifest = **不是「只改前端」**。
+
+以前是个**静默失败**：keep-manifest 的闸门只比图片（`diffImageTabs` 只看 `isMediaTab`，
+而看片/听乐是 `type:'rank'` 的文本型 tab）→ 换序**不产生任何 diff** → 闸门放行 →
+`manifest = keptManifest` 把新 manifest 整个换回线上旧版本 → **顺序被静默回退**：
+构建成功、护栏全绿、用户看到的还是旧顺序，**没有任何线索指向原因**。
+
+**改法**：keep-manifest 的闸门也比 tab 顺序 → 不一致就**拒绝构建**并说明「这不是只改前端」
+（`tools/test-keep-manifest.mjs` 第 6 幕真跑一遍验这条）。
 
 ### 1.3 明确不动的
 
@@ -167,6 +180,11 @@ iPadOS 会伪装成 Macintosh，用 `Macintosh` + `maxTouchPoints > 1` 兜住。
 - **手指**：24px 圆形 + 阴影的 div。落点用 CSS 变量 `--fx0/--fy0`（起点）→ `--fx1/--fy1`（目标）：
   - 第一幕从目标下方 20px 升起
   - 微信第二幕从上一幕的 ⋮ 移到浏览器按钮（`--fx0` 换成 dots 的位置）
+  - ⚠️ **每个 (enter, tap) 组合都必须有自己的一组 `--fx0/--fy0`**：
+    安卓微信第二幕是「原地再点一下 ⋮」（`it-enter-dots it-tap-dots`），
+    跟 iOS 第二幕「从 ⋮ 滑到分享键」（`it-enter-dots it-tap-share`）**不是同一组**，
+    复用就会算错落点。少定义一组 → `var(--fx0)` 取不到值 → `left/top` 退回 `auto`
+    → **手指从元素静态位置升起，轨迹是乱的**（2026-12-01 独立审阅用 Playwright 实测出来的）。
 - **菜单**：JS 按当前幕渲染真实项目；高亮项脉冲两次
 - **收尾**：手机缩小 + 淡出 → 底下的「桌面」（点阵壁纸）露出来 → 站点图标落在正中间
   - 桌面是**叠在手机底下**（z-index 1 vs 2），不是排在手机下面 ——
