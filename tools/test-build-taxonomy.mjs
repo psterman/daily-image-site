@@ -65,6 +65,38 @@ const HEADLINES = [
 ];
 
 /**
+ * 榜单数据（2026-12-01 加）。
+ *
+ * 为什么这个测试要造榜单数据：
+ * tab 栏的顺序（看片在听乐前面）只有在**榜单 tab 也存在**时才验得出来 ——
+ * 没有 rank_<日期>.json 时构建只出 4 个 tab，
+ * 「看片 vs 听乐谁在前」这个问题根本不存在，断言会变成空转。
+ *
+ * 数据是假的、条数各 1 条，够构建把两个榜单 tab 造出来就行。
+ * 封面字段不给（cover 留空 → 不去下载、不去转码，全程不联网）。
+ */
+function writeRank(srcDir, date) {
+  const item = (title, tag) => ({
+    title,
+    link: `https://example.com/${encodeURIComponent(title)}`,
+    source: '测试源',
+    tag,
+    tags: [`@1:${tag}`],
+  });
+  fs.writeFileSync(
+    path.join(srcDir, `rank_${date}.json`),
+    JSON.stringify({
+      music: [item('测试歌曲', '中文榜')],
+      movie: [item('测试电影', '电影')],
+      video: [],
+      errors: [],
+    }, null, 2),
+    'utf8'
+  );
+}
+
+
+/**
  * 临时工程要拷哪些模块：**从 build.mjs 的 import 语句递归扫出来**。
  * 手写清单每次给 build.mjs 加模块都会漏（加 news-dedupe.mjs 时就漏了一次，
  * 两个集成测试一起红），扫 import 就不会漏。
@@ -76,11 +108,24 @@ function buildModuleList() {
   while (queue.length) {
     const f = queue.pop();
     if (!/\.mjs$/.test(f)) continue;
-    const src = fs.readFileSync(path.join(SITE, 'tools', f), 'utf8');
+    // lib/ 下的模块跟 tools/ 平级，用前缀区分（下面拼路径时要用）
+    const rel = f.startsWith('lib/') ? f : path.join('tools', f);
+    const src = fs.readFileSync(path.join(SITE, rel), 'utf8');
     for (const m of src.matchAll(/from\s+['"]\.\/([\w.-]+)['"]/g)) {
-      if (!mods.has(m[1])) {
-        mods.add(m[1]);
-        queue.push(m[1]);
+      const dep = f.startsWith('lib/') ? 'lib/' + m[1] : m[1];
+      if (!mods.has(dep)) {
+        mods.add(dep);
+        queue.push(dep);
+      }
+    }
+    // tools/ 下的模块还会 import ../lib/*.mjs —— 本副本的 lib/ 布局跟母本不一样，
+    // 母本把工具全摊在 tools/ 下、没有 lib/，所以那边的扫描器只认 './xxx.mjs' 就够。
+    // 这里不一起扫，临时工程里就少一个文件 → 构建报 ERR_MODULE_NOT_FOUND（整个测试红）。
+    for (const m of src.matchAll(/from\s+['"]\.\.\/lib\/([\w.-]+)['"]/g)) {
+      const dep = 'lib/' + m[1];
+      if (!mods.has(dep)) {
+        mods.add(dep);
+        queue.push(dep);
       }
     }
   }
@@ -93,7 +138,10 @@ function setupProject() {
   fs.mkdirSync(path.join(TMP, 'tools'), { recursive: true });
 
   for (const f of buildModuleList()) {
-    fs.copyFileSync(path.join(SITE, 'tools', f), path.join(TMP, 'tools', f));
+    const rel = f.startsWith('lib/') ? f : path.join('tools', f);
+    const dest = path.join(TMP, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(SITE, rel), dest);
   }
   const cfg = path.join(SITE, 'tools', 'rss.config.json');
   if (fs.existsSync(cfg)) fs.copyFileSync(cfg, path.join(TMP, 'tools', 'rss.config.json'));
@@ -119,6 +167,7 @@ function setupProject() {
     }
   }
   writeHeadlines(srcDir, HEADLINES);
+  writeRank(srcDir, DATE);
 }
 
 // 跑构建：关 RSS（不联网），只让 headlines 进
@@ -165,33 +214,55 @@ if (r1.ok) {
   );
   const news = man.tabs.find((t) => t.key === 'news');
   check('有见报 tab', !!news);
+  /* ── tab 栏的顺序（2026-12-01 用户拍板：看片在听乐前面）─────
+     前端 site/app.js 的 renderTabs 按 DATA.tabs 的数组顺序渲染、**不排序**，
+     所以 manifest.tabs 的顺序 = 用户在 tab 栏里看到的顺序。
+     这条断言验的是**产物**（真跑一次构建读 manifest），不是源码文本 ——
+     源码里的压入顺序改了但产物没变的情况，抓不到。
+     榜单数据是 setupProject 里造的（各 1 条），所以 6 个 tab 都在。 */
+  const tabKeys = man.tabs.map((t) => t.key);
+  check('tab 顺序 = 见闻·见她·见笑·见报·看片·听乐',
+    JSON.stringify(tabKeys) === JSON.stringify(['jianwen', 'jianshe', 'jianxiao', 'news', 'movie', 'music']),
+    tabKeys);
+  check('「看片」在「听乐」前面',
+    tabKeys.indexOf('movie') >= 0 && tabKeys.indexOf('music') >= 0 &&
+    tabKeys.indexOf('movie') < tabKeys.indexOf('music'),
+    tabKeys);
+
   if (news) {
+    // 分类名**从真相源按 key 取**，不写死 ——
+    // 本副本的分类线跟母本不一样（母本叫 AI / 深度阅读，副本叫 智能 / 深度），
+    // 写死标签就是「分类线一改就假红」，断言也跟着变成摆设。
+    const tax = JSON.parse(
+      fs.readFileSync(path.join(TMP, 'tools', 'news-taxonomy.json'), 'utf8')
+    );
+    const LABEL = (key) => (tax.categories.find((c) => c.key === key) || {}).label;
+    const L_AI = LABEL('ai');
+    const L_DEEP = LABEL('deep');
+
     const ai = news.items.find((i) => i.source === '微博热搜');
     check('微博热搜 → 主分类「热议」', ai && ai.tag === '热议', ai && ai.tag);
-    check('关键词命中追加「AI」', ai && ai.tags.includes('AI'), ai && ai.tags);
+    check(`关键词命中追加「${L_AI}」`, ai && ai.tags.includes(L_AI), ai && ai.tags);
     check('tags 是数组且主分类在前', ai && Array.isArray(ai.tags) && ai.tags[0] === '热议', ai && ai.tags);
     const other = news.items.find((i) => i.source === '知乎热榜');
     check('没命中关键词的只有主分类', other && other.tags.length === 1, other && other.tags);
     const deep = news.items.find((i) => i.source === '阮一峰');
-    check('「深度阅读」源 → 主分类「深度阅读」', deep && deep.tag === '深度阅读', deep && deep.tag);
+    check(`「${L_DEEP}」源 → 主分类「${L_DEEP}」`, deep && deep.tag === L_DEEP, deep && deep.tag);
 
     check('分类列表含「热议」', news.tags.includes('热议'), news.tags);
-    check('分类列表含「AI」', news.tags.includes('AI'), news.tags);
-    check('分类列表含「深度阅读」', news.tags.includes('深度阅读'), news.tags);
+    check(`分类列表含「${L_AI}」`, news.tags.includes(L_AI), news.tags);
+    check(`分类列表含「${L_DEEP}」`, news.tags.includes(L_DEEP), news.tags);
     check('分类列表只含有内容的分类（这期就 3 个）', news.tags.length === 3, news.tags);
 
     // 强断言：分类列表必须与 taxonomy 的固定顺序**全等**。
-    // （只断言 indexOf('热议') < indexOf('AI') 抓不住「改回按条数排」这种回归）
-    const tax = JSON.parse(
-      fs.readFileSync(path.join(TMP, 'tools', 'news-taxonomy.json'), 'utf8')
-    );
+    // （只断言 indexOf('热议') < indexOf(L_AI) 抓不住「改回按条数排」这种回归）
     const expected = tax.categories.map((c) => c.label).filter((l) => news.tags.includes(l));
     check('分类列表与 taxonomy 顺序全等', JSON.stringify(news.tags) === JSON.stringify(expected), {
       actual: news.tags, expected,
     });
-    // 这期「深度阅读」条数最多（3）却排在最后 —— 说明确实没按条数排
-    check('不是按条数排的（条数最多的「深度阅读」排在最后）',
-      news.tags[news.tags.length - 1] === '深度阅读', news.tags);
+    // 这期「${L_DEEP}」条数最多（3）却排在最后 —— 说明确实没按条数排
+    check(`不是按条数排的（条数最多的「${L_DEEP}」排在最后）`,
+      news.tags[news.tags.length - 1] === L_DEEP, news.tags);
   }
   check('构建日志标明分类是固定顺序', r1.out.includes('固定顺序'), r1.out.slice(-400));
 }

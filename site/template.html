@@ -78,6 +78,132 @@
   <div class="tab-ink" id="tabInk"></div>
 </header>
 
+<!-- ─────────────── 「添加到桌面」提示（2026-12-01 加）───────────────
+     站点本来就有 PWA（manifest + sw.js + 图标），但站内没有任何安装引导。
+     读者多半是从**微信里**点进来的 —— 微信内置浏览器**不能**添加到主屏幕，
+     必须先「··· → 在浏览器打开」跳到系统浏览器。
+     所以这一块是三套（iPhone / 安卓 / 微信里），微信那套演两幕。
+
+     放在 header **外面**：header 里的 .tab-ink 是 position:absolute; bottom:0
+     相对 header 定位的，header 里多插一段会把指示条顶到提示条底下。
+     提示条自己 sticky（top 由 JS 设成 header 的高度），滚下去还在。 -->
+<div class="install-tip" id="installTip" hidden>
+  <div class="install-tip-bar">
+    <button class="install-tip-toggle" id="installTipBar" type="button" aria-expanded="false" aria-controls="installTipPanel">
+      <span class="install-tip-ico" aria-hidden="true">📱</span>
+      <span class="install-tip-txt" id="installTipTxt">把本站加到桌面，打开更快</span>
+    </button>
+    <!-- 安卓 Chrome 的原生安装入口：beforeinstallprompt 触发时才显示 -->
+    <button class="install-tip-install" id="installTipInstall" type="button" hidden>一键安装</button>
+    <span class="install-tip-chev" aria-hidden="true">▼</span>
+  </div>
+
+  <div class="install-tip-panel" id="installTipPanel" hidden>
+    <div class="install-tip-os" role="group" aria-label="选择你的设备">
+      <button type="button" data-os="ios">iPhone</button>
+      <button type="button" data-os="android">安卓</button>
+      <button type="button" data-os="wechat">微信里</button>
+    </div>
+
+    <!-- 动画区：左边自绘的手机示意图，右边跟着动画亮的步骤 -->
+    <div class="install-tip-stage it-stage it-ui-ios it-tap-share it-enter-below" id="itStage">
+      <div class="it-left">
+        <div class="it-phonewrap">
+          <svg class="it-phone" viewBox="0 0 120 220" aria-hidden="true">
+            <!-- 机身 -->
+            <rect x="2" y="2" width="116" height="216" rx="18" fill="#1e1e28" stroke="#3a3a46" stroke-width="1.5"/>
+            <rect x="8" y="12" width="104" height="196" rx="12" fill="#0b0b0f"/>
+            <!-- 状态栏 -->
+            <rect x="8" y="12" width="104" height="13" rx="12" fill="#12121a"/>
+            <text x="16" y="21" font-size="6" fill="#8b8b99" font-family="sans-serif">9:41</text>
+            <!-- 页面内容（示意本站：品牌行 + 几条列表） -->
+            <rect x="15" y="52" width="30" height="8" rx="4" fill="#e8e8ee" opacity=".8"/>
+            <rect x="15" y="67" width="62" height="5" rx="2.5" fill="#26262f"/>
+            <rect x="15" y="79" width="90" height="5" rx="2.5" fill="#1e1e28"/>
+            <rect x="15" y="91" width="76" height="5" rx="2.5" fill="#1e1e28"/>
+            <rect x="15" y="109" width="90" height="5" rx="2.5" fill="#1e1e28"/>
+            <rect x="15" y="121" width="54" height="5" rx="2.5" fill="#1e1e28"/>
+            <rect x="15" y="139" width="90" height="5" rx="2.5" fill="#1e1e28"/>
+            <rect x="15" y="151" width="68" height="5" rx="2.5" fill="#1e1e28"/>
+
+            <!-- iOS：Safari 地址栏 + 底部工具栏（分享按钮在右下） -->
+            <g class="it-ui it-ui-ios">
+              <rect x="8" y="25" width="104" height="17" fill="#0f0f16"/>
+              <rect x="14" y="28" width="78" height="11" rx="5.5" fill="#1e1e28"/>
+              <text x="20" y="36" font-size="5" fill="#6b6b78" font-family="sans-serif">example.com</text>
+              <rect x="8" y="176" width="104" height="32" fill="#14141c"/>
+              <rect x="8" y="176" width="104" height="1" fill="#24242e"/>
+              <circle cx="22" cy="192" r="6" fill="#2a2a36"/>
+              <path d="M40 186 h10 v12 h-10 z" fill="#2a2a36"/>
+              <circle cx="66" cy="192" r="6" fill="#2a2a36"/>
+              <g class="it-tap-target" data-tap="share">
+                <rect x="86" y="185" width="14" height="14" rx="3.5" fill="none" stroke="#c9c9d6" stroke-width="1.6"/>
+                <path d="M93 194 v-11 M89 187 l4-4 4 4" fill="none" stroke="#c9c9d6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+            </g>
+
+            <!-- 安卓：Chrome 顶栏（⋮ 在右上） -->
+            <g class="it-ui it-ui-android">
+              <rect x="8" y="25" width="104" height="15" fill="#14141c"/>
+              <circle cx="18" cy="32" r="4" fill="#2a2a36"/>
+              <rect x="26" y="29" width="24" height="6" rx="3" fill="#2a2a36"/>
+              <g class="it-tap-target" data-tap="dots">
+                <circle cx="100" cy="30.4" r="1.9" fill="#c9c9d6"/>
+                <circle cx="100" cy="32" r="1.9" fill="#c9c9d6"/>
+                <circle cx="100" cy="33.6" r="1.9" fill="#c9c9d6"/>
+              </g>
+            </g>
+
+            <!-- 微信：内置浏览器标题栏（··· 在右上） -->
+            <g class="it-ui it-ui-wechat">
+              <rect x="8" y="25" width="104" height="19" fill="#2e2e2e"/>
+              <text x="15" y="37" font-size="7" fill="#e8e8ee" font-family="sans-serif">网页</text>
+              <g class="it-tap-target" data-tap="dots">
+                <circle cx="100" cy="31.6" r="1.6" fill="#c9c9d6"/>
+                <circle cx="100" cy="33.4" r="1.6" fill="#c9c9d6"/>
+                <circle cx="100" cy="35.2" r="1.6" fill="#c9c9d6"/>
+              </g>
+            </g>
+
+            <rect x="48" y="205" width="24" height="2.5" rx="1.25" fill="#3a3a46"/>
+          </svg>
+
+          <!-- 手指：跟着动画移到该点的按钮上 -->
+          <div class="it-finger"></div>
+          <!-- 菜单：内容由 JS 按当前场景渲染（各浏览器的真实菜单项不一样） -->
+          <div class="it-menu" id="itMenu"></div>
+        </div>
+
+        <!-- 桌面：叠在手机底下，手机缩小淡出后露出来 -->
+        <div class="it-home">
+          <div class="it-icon"><img src="{{ASSET_BASE}}/logo.webp" alt="" width="36" height="36"></div>
+        </div>
+      </div>
+
+      <!-- 步骤：文案与高亮由 JS 按场景换 -->
+      <div class="it-steps" id="itSteps"></div>
+    </div>
+
+    <!-- 直达版块：前端点 tab 时本来就在写 location.hash，
+         所以「先切到看片 → 再添加到主屏幕」这条路径本来就通，
+         这里只负责点破它 + 给一条可复制的绝对地址。 -->
+    <div class="install-tip-direct">
+      <div class="it-direct-label">想让图标直达某个版块？先选版块，再在这个页面做「添加到主屏幕」：</div>
+      <div class="it-direct-chips" id="itChips"></div>
+      <div class="it-direct-row">
+        <span class="it-direct-url" id="itUrl" data-site="{{SITE_URL}}"></span>
+        <button class="it-copy" id="itCopy" type="button">复制</button>
+      </div>
+      <div class="it-hint" id="itHint">iPhone 可以在每个版块各加一个图标（各存各的地址）；安卓装出来的是完整 App，只有一个图标，进首页。</div>
+    </div>
+
+    <div class="install-tip-foot">
+      <button class="it-replay" id="itReplay" type="button">▶ 重播动画</button>
+      <button class="it-close" id="itClose" type="button">知道了</button>
+    </div>
+  </div>
+</div>
+
 <main id="grids" class="grids"></main>
 
 <div class="loading" id="loading">

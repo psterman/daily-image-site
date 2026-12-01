@@ -1006,3 +1006,502 @@ button { font-family: inherit; }
 @media (min-width: 1000px) {
   .grid { -webkit-column-count: 4; column-count: 4; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   「添加到桌面」提示（2026-12-01 加）
+   ═══════════════════════════════════════════════════════════════════
+   动画的实现：**一套 CSS 关键帧 + JS 编排幕次**。
+   关键帧只管「动作」（抬手 → 点击 → 菜单滑出 → 高亮 → 收起 → 手机缩成图标），
+   「幕」的内容（点哪个按钮、菜单里有哪些项、文案、步骤）由 JS 换 ——
+   所以微信那一版能演两幕（··· → 在浏览器打开 → 浏览器里分享 → 添加到主屏幕），
+   而不用再写一套并行动画。
+
+   关键帧用**百分比**而不是绝对秒：每一幕都是 4 秒，收尾 1.8 秒，
+   JS 靠 setTimeout 在幕之间切换（class 一换，动画从头跑）。 */
+
+/* ─────────────── 提示条 ─────────────── */
+
+.install-tip {
+  position: relative;
+  background: #101017;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.install-tip[hidden] { display: none; }
+
+.install-tip-bar {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 0 14px;
+}
+/* ⚠️ 切换按钮和「一键安装」按钮必须是**平级**的 ——
+   <button> 里套 <button> 是非法 HTML，浏览器会把外层拆开，
+   结果箭头会掉到第二行（原型阶段真踩过）。 */
+.install-tip-toggle {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: var(--text-dim);
+  padding: 8px 0;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.install-tip-ico { font-size: 14px; margin-right: 7px; }
+.install-tip-txt {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.install-tip-chev {
+  -webkit-transition: transform .2s ease;
+  transition: transform .2s ease;
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 8px 0 8px 8px;
+}
+.install-tip.is-open .install-tip-chev {
+  -webkit-transform: rotate(180deg);
+  transform: rotate(180deg);
+}
+.install-tip-install {
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  background: #3ddc97;
+  color: #06281b;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-right: 8px;
+  cursor: pointer;
+}
+.install-tip-install[hidden] { display: none; }
+
+/* ─────────────── 教学面板 ───────────────
+   ⚠️ 面板**在正常流里**，不浮在内容上 ——
+   浮着的话它会挡住下面的内容（点不动），
+   而且它挂在 sticky 的提示条下面时会一直压着内容，用户永远够不到下面那半屏。
+   现在是「面板把内容顶下去」：什么都不挡，滚一下就过去了。 */
+.install-tip-panel {
+  background: #12121a;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  max-height: 76vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  /* 它是个滚动容器 → 横向越界不许再往上传（上传 = 根横向越界 = 浏览器回退 = 退出网页） */
+  overscroll-behavior-x: contain;
+  padding: 14px;
+}
+.install-tip-panel[hidden] { display: none; }
+
+/* 平台切换 */
+.install-tip-os { display: -webkit-flex; display: flex; margin-bottom: 12px; }
+.install-tip-os button {
+  -webkit-flex: 1;
+  flex: 1;
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  cursor: pointer;
+  margin-right: 8px;
+}
+.install-tip-os button:last-child { margin-right: 0; }
+.install-tip-os button.is-active {
+  color: var(--text);
+  border-color: #3b3b48;
+  background: var(--bg-elev-2);
+}
+
+/* ─────────────── 动画区 ─────────────── */
+
+.install-tip-stage { display: -webkit-flex; display: flex; margin-bottom: 14px; }
+.it-left {
+  position: relative;
+  width: 120px;
+  height: 220px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+/* 手机在桌面之上（z-index 2），桌面在下面（z-index 1）——
+   手机缩小淡出时桌面自然露出来，中间不留空白。 */
+.it-phonewrap { position: absolute; left: 0; top: 0; width: 120px; height: 220px; z-index: 2; }
+.it-phone { width: 100%; height: 100%; display: block; }
+.it-home {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 120px;
+  height: 220px;
+  border-radius: 18px;
+  z-index: 1;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 16px 16px, #23232d 1.6px, transparent 1.7px) 0 0 / 26px 26px,
+    #0e0e14;
+  border: 1px solid #1e1e28;
+}
+.it-icon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: -18px 0 0 -18px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  opacity: 0;
+  -webkit-transform: scale(.2);
+  transform: scale(.2);
+}
+.it-icon img {
+  width: 100%;
+  height: 100%;
+  -webkit-object-fit: contain;
+  object-fit: contain;
+  padding: 3px;
+}
+
+/* 手指 */
+.it-finger {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .92);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .65);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 三种浏览器外观，一次只显示一种 */
+.it-ui { display: none; }
+.it-ui-ios .it-ui-ios { display: block; }
+.it-ui-android .it-ui-android { display: block; }
+.it-ui-wechat .it-ui-wechat { display: block; }
+
+/* 菜单的位置跟着浏览器走：Safari / 微信从底部升起，Chrome 从顶部落下 */
+.it-ui-ios .it-menu { left: 6px; right: 6px; bottom: 10px; }
+.it-ui-android .it-menu { right: 4px; top: 38px; width: 100px; }
+.it-ui-wechat .it-menu { left: 6px; right: 6px; bottom: 10px; }
+
+.it-menu {
+  position: absolute;
+  background: #1c1c26;
+  border: 1px solid #34343f;
+  border-radius: 12px;
+  padding: 4px 0;
+  opacity: 0;
+  overflow: hidden;
+  z-index: 3;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
+}
+.it-menu-item {
+  font-size: 11px;
+  color: var(--text);
+  padding: 7px 7px;
+  white-space: nowrap;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+.it-menu-item .mi-ico { margin-right: 5px; font-size: 12px; }
+.it-menu-item.is-hl { color: #3ddc97; font-weight: 600; }
+
+/* ─────────────── 步骤 ─────────────── */
+
+.it-steps { -webkit-flex: 1; flex: 1; min-width: 0; padding-left: 14px; }
+.it-step { display: -webkit-flex; display: flex; margin-bottom: 12px; color: var(--text-dim); }
+.it-step-no {
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 11px;
+  text-align: center;
+  line-height: 18px;
+}
+.it-step-tx { font-size: 13px; line-height: 1.45; }
+.it-step-tx b { color: var(--text); font-weight: 600; }
+
+/* ─────────────── 直达版块 ─────────────── */
+
+.install-tip-direct { border-top: 1px solid var(--line); padding-top: 12px; }
+.it-direct-label { font-size: 12px; color: var(--text-dim); margin-bottom: 7px; }
+.it-direct-chips { display: -webkit-flex; display: flex; flex-wrap: wrap; margin-bottom: 9px; }
+.it-direct-chips button {
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  margin: 0 6px 6px 0;
+  cursor: pointer;
+}
+.it-direct-chips button.is-active {
+  color: #06281b;
+  background: #3ddc97;
+  border-color: transparent;
+}
+.it-direct-row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+.it-direct-url {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.it-copy {
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  margin-left: 8px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.it-hint { font-size: 11px; color: #6b6b78; margin-top: 10px; line-height: 1.5; }
+
+.install-tip-foot { display: -webkit-flex; display: flex; margin-top: 12px; }
+.install-tip-foot button {
+  background: none;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+.install-tip-foot .it-replay { margin-right: auto; }
+.install-tip-foot .it-close { color: var(--text); }
+
+/* ─────────────── 手指的落点 ───────────────
+   --fx0/--fy0 = 这一幕开始时手指在哪，--fx1/--fy1 = 要点的按钮在哪。
+   位置用 SVG 的百分比（手机示意图是 120×220，viewBox 也是 120×220，1:1）。 */
+.it-tap-share { --fx1: 77.5%; --fy1: 87.3%; }   /* Safari 底部的分享按钮 (93,192) */
+.it-tap-dots { --fx1: 83.3%; --fy1: 15%; }     /* Chrome / 微信右上角的 ⋮ (100,33) */
+/* 从下方升起：从目标位置往下 20px */
+.it-enter-below.it-tap-share { --fx0: 77.5%; --fy0: 96.4%; }
+.it-enter-below.it-tap-dots { --fx0: 83.3%; --fy0: 24.1%; }
+/* 从上一幕的按钮移过去（微信第二幕：··· → 分享） */
+.it-enter-dots.it-tap-share { --fx0: 83.3%; --fy0: 15%; }
+
+/* ─────────────── 关键帧：每一幕 4 秒 ─────────────── */
+
+.it-stage.is-play .it-finger {
+  -webkit-animation: it-finger-pos 4s ease-in-out 1, it-finger-tap 4s ease-in-out 1;
+  animation: it-finger-pos 4s ease-in-out 1, it-finger-tap 4s ease-in-out 1;
+}
+.it-stage.is-play .it-tap-target.is-on {
+  -webkit-animation: it-btn 4s ease-in-out 1;
+  animation: it-btn 4s ease-in-out 1;
+}
+.it-stage.is-play .it-menu {
+  -webkit-animation: it-menu 4s ease-in-out 1;
+  animation: it-menu 4s ease-in-out 1;
+}
+.it-stage.is-play .it-menu-item.is-hl {
+  -webkit-animation: it-hl 4s ease-in-out 1;
+  animation: it-hl 4s ease-in-out 1;
+}
+.it-stage.is-play .it-step-tap {
+  -webkit-animation: it-step-tap 4s ease-in-out 1;
+  animation: it-step-tap 4s ease-in-out 1;
+}
+.it-stage.is-play .it-step-menu {
+  -webkit-animation: it-step-menu 4s ease-in-out 1;
+  animation: it-step-menu 4s ease-in-out 1;
+}
+
+/* 手指：从起点滑到按钮上，再点一下 */
+@-webkit-keyframes it-finger-pos {
+  0%, 7% { left: var(--fx0); top: var(--fy0); }
+  16%, 100% { left: var(--fx1); top: var(--fy1); }
+}
+@keyframes it-finger-pos {
+  0%, 7% { left: var(--fx0); top: var(--fy0); }
+  16%, 100% { left: var(--fx1); top: var(--fy1); }
+}
+@-webkit-keyframes it-finger-tap {
+  0%, 7% { opacity: 0; -webkit-transform: scale(1); transform: scale(1); }
+  10% { opacity: 1; -webkit-transform: scale(1); transform: scale(1); }
+  18%, 21% { opacity: 1; -webkit-transform: scale(.78); transform: scale(.78); }
+  25%, 100% { opacity: 0; -webkit-transform: scale(1); transform: scale(1); }
+}
+@keyframes it-finger-tap {
+  0%, 7% { opacity: 0; transform: scale(1); }
+  10% { opacity: 1; transform: scale(1); }
+  18%, 21% { opacity: 1; transform: scale(.78); }
+  25%, 100% { opacity: 0; transform: scale(1); }
+}
+
+/* 被点的那个按钮：闪一下 */
+@-webkit-keyframes it-btn {
+  0%, 15% { opacity: .5; }
+  18%, 27% { opacity: 1; }
+  32%, 100% { opacity: .5; }
+}
+@keyframes it-btn {
+  0%, 15% { opacity: .5; }
+  18%, 27% { opacity: 1; }
+  32%, 100% { opacity: .5; }
+}
+
+/* 菜单：滑出来 → 停住 → 收回去 */
+@-webkit-keyframes it-menu {
+  0%, 27% { opacity: 0; -webkit-transform: translateY(var(--menu-from, 100%)); transform: translateY(var(--menu-from, 100%)); }
+  33% { opacity: 1; -webkit-transform: translateY(0); transform: translateY(0); }
+  60% { opacity: 1; -webkit-transform: translateY(0); transform: translateY(0); }
+  68%, 100% { opacity: 0; -webkit-transform: translateY(var(--menu-from, 100%)); transform: translateY(var(--menu-from, 100%)); }
+}
+@keyframes it-menu {
+  0%, 27% { opacity: 0; transform: translateY(var(--menu-from, 100%)); }
+  33% { opacity: 1; transform: translateY(0); }
+  60% { opacity: 1; transform: translateY(0); }
+  68%, 100% { opacity: 0; transform: translateY(var(--menu-from, 100%)); }
+}
+
+/* 菜单里该点的那一项：脉冲两下 */
+@-webkit-keyframes it-hl {
+  0%, 34% { background-color: rgba(61, 220, 151, 0); }
+  39% { background-color: rgba(61, 220, 151, .30); }
+  44% { background-color: rgba(61, 220, 151, 0); }
+  49% { background-color: rgba(61, 220, 151, .30); }
+  54%, 100% { background-color: rgba(61, 220, 151, 0); }
+}
+@keyframes it-hl {
+  0%, 34% { background-color: rgba(61, 220, 151, 0); }
+  39% { background-color: rgba(61, 220, 151, .30); }
+  44% { background-color: rgba(61, 220, 151, 0); }
+  49% { background-color: rgba(61, 220, 151, .30); }
+  54%, 100% { background-color: rgba(61, 220, 151, 0); }
+}
+
+/* 步骤高亮：点下去的时候亮第 1 条，菜单里闪的时候亮第 2 条 */
+@-webkit-keyframes it-step-tap {
+  0%, 13% { color: var(--text-dim); }
+  16%, 30% { color: #fff; }
+  34%, 100% { color: var(--text-dim); }
+}
+@keyframes it-step-tap {
+  0%, 13% { color: var(--text-dim); }
+  16%, 30% { color: #fff; }
+  34%, 100% { color: var(--text-dim); }
+}
+@-webkit-keyframes it-step-menu {
+  0%, 30% { color: var(--text-dim); }
+  33%, 62% { color: #fff; }
+  66%, 100% { color: var(--text-dim); }
+}
+@keyframes it-step-menu {
+  0%, 30% { color: var(--text-dim); }
+  33%, 62% { color: #fff; }
+  66%, 100% { color: var(--text-dim); }
+}
+
+/* ─────────────── 关键帧：收尾 1.8 秒（手机缩成桌面图标） ─────────────── */
+
+.it-stage.is-finish .it-phonewrap {
+  -webkit-animation: it-finish-phone 1.8s ease-in-out 1;
+  animation: it-finish-phone 1.8s ease-in-out 1;
+}
+.it-stage.is-finish .it-home {
+  -webkit-animation: it-finish-home 1.8s ease-in-out 1;
+  animation: it-finish-home 1.8s ease-in-out 1;
+}
+.it-stage.is-finish .it-icon {
+  -webkit-animation: it-finish-icon 1.8s ease-in-out 1;
+  animation: it-finish-icon 1.8s ease-in-out 1;
+}
+.it-stage.is-finish .it-step-finish {
+  -webkit-animation: it-step-finish 1.8s ease-in-out 1;
+  animation: it-step-finish 1.8s ease-in-out 1;
+}
+
+@-webkit-keyframes it-finish-phone {
+  0%, 22% { -webkit-transform: scale(1); transform: scale(1); opacity: 1; }
+  70%, 100% { -webkit-transform: scale(.164); transform: scale(.164); opacity: 0; }
+}
+@keyframes it-finish-phone {
+  0%, 22% { transform: scale(1); opacity: 1; }
+  70%, 100% { transform: scale(.164); opacity: 0; }
+}
+@-webkit-keyframes it-finish-home {
+  0%, 18% { opacity: 0; }
+  40%, 100% { opacity: 1; }
+}
+@keyframes it-finish-home {
+  0%, 18% { opacity: 0; }
+  40%, 100% { opacity: 1; }
+}
+@-webkit-keyframes it-finish-icon {
+  0%, 30% { opacity: 0; -webkit-transform: scale(.2); transform: scale(.2); }
+  48% { opacity: 1; -webkit-transform: scale(1.12); transform: scale(1.12); }
+  62% { opacity: 1; -webkit-transform: scale(.96); transform: scale(.96); }
+  74%, 100% { opacity: 1; -webkit-transform: scale(1); transform: scale(1); }
+}
+@keyframes it-finish-icon {
+  0%, 30% { opacity: 0; transform: scale(.2); }
+  48% { opacity: 1; transform: scale(1.12); }
+  62% { opacity: 1; transform: scale(.96); }
+  74%, 100% { opacity: 1; transform: scale(1); }
+}
+@-webkit-keyframes it-step-finish {
+  0%, 25% { color: var(--text-dim); }
+  40%, 100% { color: #fff; }
+}
+@keyframes it-step-finish {
+  0%, 25% { color: var(--text-dim); }
+  40%, 100% { color: #fff; }
+}
+
+/* ─────────────── 降级：用户不要动画 ───────────────
+   信息一个字不少，只是没有动效：菜单直接摊开、高亮项带底色、
+   所有步骤正常显示、桌面上的图标直接摆好。 */
+@media (prefers-reduced-motion: reduce) {
+  .it-stage * {
+    -webkit-animation: none !important;
+    animation: none !important;
+  }
+  .it-stage .it-menu { opacity: 1 !important; -webkit-transform: none !important; transform: none !important; }
+  .it-stage .it-menu-item.is-hl { background-color: rgba(61, 220, 151, .30) !important; }
+  .it-stage .it-home { opacity: 1 !important; }
+  .it-stage .it-icon { opacity: 1 !important; -webkit-transform: none !important; transform: none !important; }
+  .it-stage .it-step { color: var(--text) !important; }
+  .it-stage .it-finger { display: none !important; }
+}

@@ -25,14 +25,19 @@ import { pathToFileURL } from 'node:url';
  *
  * 为什么要单独导出：调用方（构建脚本、页面）要用同一份映射，
  * 免得 feed 里叫「见报」而页面上叫「新闻」，两边对不上。
+ *
+ * ⚠️ **顺序也有意义**：这张表的 key 顺序 = RSS 概览里出条数的顺序，
+ *    护栏（test-build-feed.mjs）断言它「跟页面 6 个 tab 的顺序一致」。
+ *    2026-12-01 起页面把「看片」排到了「听乐」前面，这里同步换位 ——
+ *    不换的话护栏会红，而且 RSS 概览的顺序会跟页面对不上。
  */
 export const FEED_CN_NAMES = {
   jianwen: '见闻',
   jianshe: '见她',
   jianxiao: '见笑',
   news: '见报',
-  music: '听乐',
   movie: '看片',
+  music: '听乐',
 };
 
 /** 数量在概览里的固定顺序（跟页面上 6 个 tab 的顺序一致）。 */
@@ -142,7 +147,7 @@ export function buildFeedXml({ siteUrl, siteTitle, issues }) {
     '<channel>',
     `  <title>${esc(title)}</title>`,
     `  <link>${esc(`${base}/`)}</link>`,
-    '  <description>见闻 / 见她 / 见笑 图片，见报热榜，听乐与看片榜单，每日一阅。</description>',
+    '  <description>见闻 / 见她 / 见笑 图片，见报热榜，看片与听乐榜单，每日一阅。</description>',
     '  <language>zh-cn</language>',
     `  <lastBuildDate>${rfc822(new Date())}</lastBuildDate>`,
     `  <atom:link href="${esc(`${base}/feed.xml`)}" rel="self" type="application/rss+xml"/>`,

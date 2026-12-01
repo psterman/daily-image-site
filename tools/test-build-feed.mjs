@@ -84,9 +84,15 @@ const tplCode = stripHtmlComments(tplText);
 
 const SITE_URL = 'https://example.com';
 const SITE_TITLE = '每日图片站';
-const EXPECTED_KEYS = ['jianwen', 'jianshe', 'jianxiao', 'news', 'music', 'movie'];
+/* 2026-12-01：页面把「看片」排到了「听乐」前面（用户拍板），
+   概览的顺序跟着换 —— 这两行写死的就是页面 tab 栏的顺序。
+   ⚠️ 改这里之前先想清楚：EXPECTED_KEYS 和 EXPECTED_SUMMARY 是**约定**，
+   不是「当前实现长什么样」——build-feed.mjs 的 FEED_CN_NAMES 顺序要和它一致，
+   而 FEED_CN_NAMES 的顺序又要和 build.mjs 压 manifest.tabs 的顺序一致。
+   三个地方一起改，漏一个就红。 */
+const EXPECTED_KEYS = ['jianwen', 'jianshe', 'jianxiao', 'news', 'movie', 'music'];
 /* 概览长什么样是约定死的：6 个 tab，顺序跟页面一致。 */
-const EXPECTED_SUMMARY = '见闻 30 · 见她 72 · 见笑 80 · 见报 369 · 听乐 550 · 看片 435';
+const EXPECTED_SUMMARY = '见闻 30 · 见她 72 · 见笑 80 · 见报 369 · 看片 435 · 听乐 550';
 const COUNTS = { jianwen: 30, jianshe: 72, jianxiao: 80, news: 369, music: 550, movie: 435 };
 const ISSUES = [
   { date: '2026-11-15', pubDate: '2026-11-15T00:00:00Z', counts: { ...COUNTS } },

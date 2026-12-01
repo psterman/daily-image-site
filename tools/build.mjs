@@ -1987,16 +1987,9 @@ async function main() {
   }
 
   const rankTabs = [];
-  if (locMusic.items.length) {
-    rankTabs.push({
-      key: 'music',
-      label: '听乐',
-      accent: '#a78bfa',
-      type: 'rank',
-      search: { placeholder: '搜歌名或歌手 · 回车全网搜', itunes: true },
-      list: locMusic.items,
-    });
-  }
+  /* 顺序 = 用户在 tab 栏里看到的顺序（2026-12-01 用户拍板：看片在听乐前面）。
+     manifest.tabs 的压入顺序就是页面 tab 栏的顺序 ——
+     前端 site/app.js 的 renderTabs 按 DATA.tabs 的数组顺序渲染，不排序。 */
   if (locWatch.items.length) {
     rankTabs.push({
       key: 'movie',
@@ -2005,6 +1998,16 @@ async function main() {
       type: 'rank',
       search: { placeholder: '搜剧名/片名/演出名 · 回车去豆瓣搜', douban: true },
       list: locWatch.items,
+    });
+  }
+  if (locMusic.items.length) {
+    rankTabs.push({
+      key: 'music',
+      label: '听乐',
+      accent: '#a78bfa',
+      type: 'rank',
+      search: { placeholder: '搜歌名或歌手 · 回车全网搜', itunes: true },
+      list: locMusic.items,
     });
   }
 
@@ -2267,7 +2270,7 @@ async function main() {
     // 根 URL 是固定链接，微信按 URL 缓存分享卡片，
     // 描述里带日期的话缓存下来的卡片会永远显示第一天。
     // （og:image 指向当期那张分享图：缓存过期重抓时就是当期的。）
-    pageDesc: '见闻 · 见她 · 见笑 · 见报 · 听乐 · 看片，每日一阅。',
+    pageDesc: '见闻 · 见她 · 见笑 · 见报 · 看片 · 听乐，每日一阅。',
     ogUrl: `${siteUrl}/`,
     ogImage,
     ogImageW,

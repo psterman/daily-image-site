@@ -1578,6 +1578,9 @@
     if (!skipHash) {
       try { history.replaceState(null, '', '#' + key); } catch (e) { location.hash = key; }
     }
+    /* 「添加到桌面」提示里那条直达链接要跟着当前 tab 变 ——
+       地址栏此刻已经是 /#<key>，复制出去就是直达那个版块的地址。 */
+    if (syncInstallTip) syncInstallTip(key);
   }
 
   tabsEl.addEventListener('click', function (e) {
@@ -2052,6 +2055,397 @@
     }, delay);
   }
 
+  /* ─────────────── 「添加到桌面」提示（2026-12-01 加） ─────────────── */
+  /*
+   * 站点本来就有 PWA（manifest + sw.js + 三张图标），但站内**没有任何安装引导** ——
+   * 读者不知道可以把它放到桌面，而「打开就直接进某个版块」恰恰是桌面图标的价值。
+   *
+   * 为什么微信要单独一套：
+   *   读者多半是从**微信里**点进来的。微信内置浏览器**不能**添加到主屏幕，
+   *   必须先「··· → 在浏览器打开」跳到系统浏览器 ——
+   *   教一个在微信里根本不存在的操作，用户照着做只会卡住。
+   *   所以微信那一版演**两幕**：··· → 在浏览器打开 →（切到浏览器）→ 分享 → 添加到主屏幕。
+   *
+   * 动画的实现：**一套 CSS 关键帧 + JS 编排幕次**（说明见 app.css）。
+   *   关键帧只管「动作」（抬手 → 点击 → 菜单滑出 → 高亮 → 收起 → 手机缩成图标），
+   *   「幕」的内容（点哪个按钮、菜单里有哪些项、文案）由 JS 换 ——
+   *   所以加一个平台只要加一段数据，不用再写一套并行动画。 */
+
+  var IT_KEY = 'daily.install-tip.v1';
+  var IT_SCENE_MS = 4000;   /* 一幕 4 秒 —— 必须跟 app.css 里关键帧的时长一致 */
+  var IT_FINISH_MS = 1800;  /* 收尾 1.8 秒（手机缩成桌面图标） */
+  var IT_LOOP_GAP = 2200;   /* 收尾后停一下再从头播 */
+
+  /* 各浏览器菜单里的**真实项目**（2026-12-01 核对各系统菜单）。
+     图标是文字符号凑的，不追求像素级还原 ——
+     重点是「菜单里真有哪几项、该点哪一项」必须是真的。 */
+  var IT_MENUS = {
+    /* iOS Safari 的分享面板 */
+    share: {
+      from: '100%',
+      items: [
+        { icon: '⧉', text: '拷贝' },
+        { icon: '⊞', text: '添加到主屏幕', hl: true },
+        { icon: '✉', text: '发送' }
+      ]
+    },
+    /* 安卓 Chrome 的 ⋮ 菜单 */
+    dots: {
+      from: '-140%',
+      items: [
+        { icon: '＋', text: '新建标签页' },
+        { icon: '◷', text: '历史记录' },
+        { icon: '⤓', text: '下载内容' },
+        { icon: '⊞', text: '添加到主屏幕', hl: true },
+        { icon: '⌕', text: '查找标签页' }
+      ]
+    },
+    /* 微信内置浏览器的 ··· 菜单 */
+    wechat: {
+      from: '100%',
+      items: [
+        { icon: '✉', text: '发送给朋友' },
+        { icon: '★', text: '收藏' },
+        { icon: '文', text: '翻译' },
+        { icon: '↗', text: '在浏览器打开', hl: true },
+        { icon: '⊞', text: '添加到桌面' }
+      ]
+    }
+  };
+
+  /** 提示条上那行字。 */
+  function itBarText(os) {
+    if (os === 'wechat') return '微信里加不了桌面图标，先「在浏览器打开」';
+    return '把本站加到桌面，打开更快';
+  }
+
+  /** 面板底下那句提醒：两个平台能做的事不一样，说清楚免得白试。 */
+  function itHintText(os) {
+    if (os === 'wechat') {
+      return '微信菜单里的「添加到桌面」在安卓上只是个微信快捷方式，还是跳回微信里；' +
+        '「在浏览器打开」加出来的才是真 App（能全屏、能收到更新）。';
+    }
+    return 'iPhone 可以在每个版块各加一个图标（各存各的地址）；' +
+      '安卓装出来的是完整 App，只有一个图标，进首页。';
+  }
+
+  /** 这次提示要演哪几幕。 */
+  function itScenes(os) {
+    if (os === 'ios') {
+      return [{
+        ui: 'ios', tap: 'share', menu: 'share', enter: 'below',
+        steps: [
+          { n: 1, hl: 'tap', text: '点底部「<b>分享</b>」按钮' },
+          { n: 2, hl: 'menu', text: '下滑找到「<b>添加到主屏幕</b>」' },
+          { n: 3, hl: 'finish', text: '点右上角「<b>添加</b>」，桌面就有图标了' }
+        ]
+      }];
+    }
+    if (os === 'android') {
+      return [{
+        ui: 'android', tap: 'dots', menu: 'dots', enter: 'below',
+        steps: [
+          { n: 1, hl: 'tap', text: '点右上角「<b>⋮</b>」菜单' },
+          { n: 2, hl: 'menu', text: '选「<b>添加到主屏幕</b>」或「安装应用」' },
+          { n: 3, hl: 'finish', text: '点「<b>安装</b>」，桌面就有图标了' }
+        ]
+      }];
+    }
+    /* 微信：两幕 —— 先跳出微信，再按系统浏览器那套走 */
+    var b = detectBrowserOs();
+    var bIsIOS = b === 'ios';
+    return [
+      {
+        ui: 'wechat', tap: 'dots', menu: 'wechat', enter: 'below',
+        steps: [
+          { n: 1, hl: 'tap', text: '点右上角「<b>···</b>」' },
+          { n: 2, hl: 'menu', text: '下滑选「<b>在浏览器打开</b>」' }
+        ]
+      },
+      {
+        ui: b, tap: bIsIOS ? 'share' : 'dots', menu: bIsIOS ? 'share' : 'dots', enter: 'dots',
+        steps: [
+          {
+            n: 3, hl: 'tap',
+            text: bIsIOS ? '在 Safari 里点底部「<b>分享</b>」' : '在 Chrome 里点右上角「<b>⋮</b>」'
+          },
+          { n: 4, hl: 'menu', text: '选「<b>添加到主屏幕</b>」' },
+          {
+            n: 5, hl: 'finish',
+            text: (bIsIOS ? '点右上角「<b>添加</b>」' : '点「<b>安装</b>」') + '，桌面就有图标了'
+          }
+        ]
+      }
+    ];
+  }
+
+  /** 提示是给哪种设备看的。微信优先 —— 读者多半是从微信里点进来的。 */
+  function detectPlatform() {
+    var ua = navigator.userAgent || '';
+    if (/MicroMessenger/i.test(ua)) return 'wechat';
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+    /* iPadOS 把 UA 伪装成 Macintosh，靠触点数分辨 */
+    if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1) return 'ios';
+    if (/Android/i.test(ua)) return 'android';
+    return 'ios';
+  }
+
+  /** 跳出微信之后会落到哪个系统浏览器。 */
+  function detectBrowserOs() {
+    var ua = navigator.userAgent || '';
+    return /Android/i.test(ua) ? 'android' : 'ios';
+  }
+
+  /* 「添加到桌面」提示切 tab 时要同步的那条直达链接。
+     声明在 activate() 之前 —— activate() 会调它。 */
+  var syncInstallTip = null;
+
+  function initInstallTip() {
+    var box = document.getElementById('installTip');
+    if (!box) return;
+
+    /* 已经装成 App 的人不用看安装教学：
+       独立模式（standalone）里连浏览器工具栏都没有，提示只会白占一行。 */
+    var standalone = false;
+    try {
+      standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        navigator.standalone === true;
+    } catch (e) { standalone = false; }
+    if (standalone) return;
+
+    var panel = document.getElementById('installTipPanel');
+    var bar = document.getElementById('installTipBar');
+    var barTxt = document.getElementById('installTipTxt');
+    var stage = document.getElementById('itStage');
+    var menu = document.getElementById('itMenu');
+    var stepsEl = document.getElementById('itSteps');
+    var urlEl = document.getElementById('itUrl');
+    var copyBtn = document.getElementById('itCopy');
+    var chipsEl = document.getElementById('itChips');
+    var hintEl = document.getElementById('itHint');
+    var installBtn = document.getElementById('installTipInstall');
+    if (!panel || !bar || !stage || !menu || !stepsEl || !urlEl || !copyBtn || !chipsEl) return;
+
+    var platform = detectPlatform();
+    var timers = [];
+    var reduced = false;
+    try {
+      reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { /* 老浏览器没有这个查询 → 当作有动画 */ }
+
+    function clearTimers() {
+      for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+      timers = [];
+    }
+
+    /* ---- 渲染一幕 ---- */
+    function renderScene(scene, stepOverride) {
+      /* className 整个换掉 —— 顺带把上一幕的 is-on / is-play / is-finish 都清了。
+         后面 restart() 会重新加 is-play。 */
+      stage.className = 'install-tip-stage it-stage it-ui-' + scene.ui +
+        ' it-tap-' + scene.tap + ' it-enter-' + (scene.enter || 'below');
+      stage.style.setProperty('--menu-from', IT_MENUS[scene.menu].from);
+
+      var items = IT_MENUS[scene.menu].items;
+      menu.innerHTML = '';
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        var d = document.createElement('div');
+        d.className = 'it-menu-item' + (it.hl ? ' is-hl' : '');
+        d.innerHTML = '<span class="mi-ico">' + it.icon + '</span><span>' + it.text + '</span>';
+        menu.appendChild(d);
+      }
+
+      var steps = stepOverride || scene.steps;
+      stepsEl.innerHTML = '';
+      for (var j = 0; j < steps.length; j++) {
+        var st = steps[j];
+        var row = document.createElement('div');
+        row.className = 'it-step it-step-' + st.hl;
+        row.innerHTML = '<span class="it-step-no">' + st.n + '</span>' +
+          '<span class="it-step-tx">' + st.text + '</span>';
+        stepsEl.appendChild(row);
+      }
+
+      /* 被点的那个按钮加 is-on —— 它会闪一下，告诉人「点的是这儿」 */
+      var ui = stage.querySelector('.it-ui-' + scene.ui);
+      var tg = ui ? ui.querySelector('[data-tap="' + scene.tap + '"]') : null;
+      if (tg) tg.classList.add('is-on');
+    }
+
+    function restart() {
+      stage.classList.remove('is-play');
+      void stage.offsetWidth;   /* 强制重排 —— 让同一套动画从头跑 */
+      stage.classList.add('is-play');
+    }
+
+    /** 从头演一遍（微信是两幕，演完收尾，再从头循环）。 */
+    function play() {
+      clearTimers();
+      stage.classList.remove('is-finish');
+      var scenes = itScenes(platform);
+      if (reduced) {
+        /* 不要动画：只演第一幕的静态样子，但步骤**全部列出来**（微信有两幕）。 */
+        var all = [];
+        for (var i = 0; i < scenes.length; i++) all = all.concat(scenes[i].steps);
+        renderScene(scenes[0], all);
+        return;
+      }
+      var ix = 0;
+      (function next() {
+        if (ix < scenes.length) {
+          renderScene(scenes[ix]);
+          ix++;
+          restart();
+          timers.push(setTimeout(next, IT_SCENE_MS));
+          return;
+        }
+        /* 收尾：手机缩成桌面上的那个图标 */
+        stage.classList.remove('is-play');
+        stage.classList.add('is-finish');
+        timers.push(setTimeout(function () {
+          stage.classList.remove('is-finish');
+          ix = 0;
+          next();
+        }, IT_FINISH_MS + IT_LOOP_GAP));
+      })();
+    }
+
+    function open() {
+      box.hidden = false;
+      panel.hidden = false;
+      box.classList.add('is-open');
+      bar.setAttribute('aria-expanded', 'true');
+      play();
+    }
+
+    function close() {
+      panel.hidden = true;
+      box.classList.remove('is-open');
+      bar.setAttribute('aria-expanded', 'false');
+      clearTimers();
+      stage.classList.remove('is-play', 'is-finish');
+    }
+
+    bar.addEventListener('click', function () {
+      if (panel.hidden) open(); else close();
+    });
+
+    var replayBtn = document.getElementById('itReplay');
+    if (replayBtn) {
+      replayBtn.addEventListener('click', function () { play(); });
+    }
+
+    var closeBtn = document.getElementById('itClose');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        try { localStorage.setItem(IT_KEY, 'done'); } catch (e) { /* 隐私模式：记不住就算了 */ }
+        close();
+      });
+    }
+
+    /* ---- 平台切换（默认按 UA 自动选，手动能改） ---- */
+    var osBtns = panel.querySelectorAll('.install-tip-os button');
+    for (var k = 0; k < osBtns.length; k++) {
+      (function (b) {
+        b.addEventListener('click', function () {
+          platform = b.getAttribute('data-os');
+          for (var i = 0; i < osBtns.length; i++) osBtns[i].classList.remove('is-active');
+          b.classList.add('is-active');
+          barTxt.textContent = itBarText(platform);
+          if (hintEl) hintEl.textContent = itHintText(platform);
+          play();
+        });
+      })(osBtns[k]);
+    }
+    for (var k2 = 0; k2 < osBtns.length; k2++) {
+      if (osBtns[k2].getAttribute('data-os') === platform) osBtns[k2].classList.add('is-active');
+    }
+    barTxt.textContent = itBarText(platform);
+    if (hintEl) hintEl.textContent = itHintText(platform);
+
+    /* ---- 直达版块 ----
+       前端点 tab 时本来就在写 location.hash（activate 里那句 replaceState），
+       所以「先切到看片 → 再添加到主屏幕」这条路径**本来就通** ——
+       这里只负责点破它 + 给一条可复制的绝对地址。 */
+    var SITE = (urlEl.getAttribute('data-site') || '').replace(/\/+$/, '');
+
+    function setDirect(key) {
+      urlEl.textContent = SITE + '/#' + key;
+      var all = chipsEl.querySelectorAll('button');
+      for (var i = 0; i < all.length; i++) {
+        all[i].classList.toggle('is-active', all[i].getAttribute('data-key') === key);
+      }
+    }
+
+    for (var t = 0; t < tabs.length; t++) {
+      (function (tab) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = tab.label;
+        b.setAttribute('data-key', tab.key);
+        b.addEventListener('click', function () {
+          /* 切到那个版块 —— 地址栏随之变成 /#<key>，
+             这时做「添加到主屏幕」，桌面图标就直接进那个版块。 */
+          activate(tab.key);
+          setDirect(tab.key);
+        });
+        chipsEl.appendChild(b);
+      })(tabs[t]);
+    }
+    syncInstallTip = function (key) { setDirect(key); };
+    setDirect(activeKey || (tabs[0] && tabs[0].key) || '');
+
+    copyBtn.addEventListener('click', function () {
+      var text = urlEl.textContent;
+      var clip = navigator.clipboard;
+      if (clip && typeof clip.writeText === 'function') {
+        try {
+          clip.writeText(text).then(function () {
+            copyBtn.textContent = '已复制';
+            setTimeout(function () { copyBtn.textContent = '复制'; }, 1600);
+          }).catch(function () { fallbackCopy(text); });
+          return;
+        } catch (e) { /* 不给 clipboard 的环境 → 走降级 */ }
+      }
+      fallbackCopy(text);
+    });
+
+    /* ---- 安卓 Chrome 的原生安装入口 ----
+       beforeinstallprompt 只在「站点满足 PWA 安装条件」时才发；
+       iOS Safari 压根没这个 API，所以只有安卓会有这个按钮。 */
+    var deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();          /* 挡掉 Chrome 自带的小横幅，我们要自己的按钮 */
+      deferredPrompt = e;
+      if (installBtn) installBtn.hidden = false;
+    });
+    if (installBtn) {
+      installBtn.addEventListener('click', function () {
+        if (!deferredPrompt) return;
+        var p = deferredPrompt;
+        deferredPrompt = null;
+        p.prompt();
+        if (p.userChoice && p.userChoice.then) {
+          p.userChoice.then(function () { installBtn.hidden = true; });
+        }
+      });
+    }
+
+    /* ---- 启动：没记过「知道了」就自动展开一次 ---- */
+    var done = false;
+    try { done = localStorage.getItem(IT_KEY) === 'done'; } catch (e) { done = false; }
+    box.hidden = false;
+    if (!done) {
+      open();
+    } else {
+      /* 记过了：只留一行提示条，点开还能再看 */
+      panel.hidden = true;
+      box.classList.remove('is-open');
+      bar.setAttribute('aria-expanded', 'false');
+    }
+  }
+
   /* ─────────────── 启动 ─────────────── */
 
   loadingEl.hidden = true;
@@ -2071,6 +2465,10 @@
     }
   }
   activate(initial, true);
+
+  /* 「添加到桌面」提示 —— 放在 activate 之后：
+     它要读当前落在哪个 tab（直达链接那一条）。 */
+  initInstallTip();
 
   // 字体加载完成后 tab 宽度会变，重算指示条
   window.addEventListener('load', function () {
