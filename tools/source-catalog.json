@@ -6532,8 +6532,8 @@
     },
     {
       "name": "见她",
-      "domain": "daily.onetone.app",
-      "url": "https://daily.onetone.app/",
+      "domain": "example.com",
+      "url": "https://example.com/",
       "taxonomy": "fun",
       "taxonomyLabel": "生活",
       "contentType": "image",
@@ -6544,8 +6544,8 @@
     },
     {
       "name": "见闻",
-      "domain": "daily.onetone.app",
-      "url": "https://daily.onetone.app/",
+      "domain": "example.com",
+      "url": "https://example.com/",
       "taxonomy": "fun",
       "taxonomyLabel": "生活",
       "contentType": "image",
@@ -6556,8 +6556,8 @@
     },
     {
       "name": "见笑",
-      "domain": "daily.onetone.app",
-      "url": "https://daily.onetone.app/",
+      "domain": "example.com",
+      "url": "https://example.com/",
       "taxonomy": "fun",
       "taxonomyLabel": "生活",
       "contentType": "image",

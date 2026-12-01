@@ -18,10 +18,10 @@
 
 ### 工作目录与同步
 
-- **实现主战场 = 母本** `E:\voice-pilot\daily-image-site`（真实凭据、真实 project/bucket、真实 `published/`）。
-  公开副本 `E:\voice-pilot\daily-image-site-open` 的 `publish.ps1` 里是占位符（`your-project` / `your-bucket`），
+- **实现主战场 = 母本** `<本地路径>`（真实凭据、真实 project/bucket、真实 `published/`）。
+  公开副本 `<本地路径>` 的 `publish.ps1` 里是占位符（`your-project` / `your-bucket`），
   **不能在那里跑发布**。
-- **母本已独立成仓**（2026-11-20 起）：`E:\voice-pilot\daily-image-site` 自己就是一个 git 仓库，
+- **母本已独立成仓**（2026-11-20 起）：`<本地路径>` 自己就是一个 git 仓库，
   分支 `feat/night-publish-gui`，初始快照提交是 `ca5078f`。
   → **每个 Task 的收尾步骤 = 在母本 `git add` 具体路径 + commit**（评审包靠 `git diff BASE..HEAD` 生成，
   commit 必须落在母本）。
@@ -97,7 +97,7 @@
 
 ## 文件结构
 
-**母本 `E:\voice-pilot\daily-image-site`：**
+**母本 `<本地路径>`：**
 
 | 文件 | 动作 | 职责 |
 |---|---|---|
@@ -118,7 +118,7 @@
 | `AGENTS.md` | 改 | 命令表 + 护栏表 |
 | `CHECKPOINT.md` | 改 | 现状账本 |
 
-**公开副本 `E:\voice-pilot\daily-image-site-open`：** 在 **Task 9 Step 6** 一次性同步上面除 `CHECKPOINT.md` 以外的全部；
+**公开副本 `<本地路径>`：** 在 **Task 9 Step 6** 一次性同步上面除 `CHECKPOINT.md` 以外的全部；
 `CHECKPOINT.md` 的对应物是 `CHANGELOG.md`（脱敏版）；另改 `AGENTS.md` / `README.md`。
 Task 1–8 全程**只在母本提交**，不碰公开副本。
 
@@ -227,7 +227,7 @@ function Rule($t)  { Write-Host ("`n=== $t ===  [" + (Get-BjNow).ToString('HH:mm
 
 ```powershell
 foreach ($f in 'tools\daily.ps1','tools\daily-review.ps1','tools\publish.ps1') {
-  $b = [System.IO.File]::ReadAllBytes("E:\voice-pilot\daily-image-site\$f")
+  $b = [System.IO.File]::ReadAllBytes("<本地路径>\$f")
   $bom = ($b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF)
   $cr = ($b | Where-Object { $_ -eq 13 }).Count
   Write-Output "$f  BOM=$bom  CR=$cr"
@@ -245,7 +245,7 @@ Expected: PASS —— `12 通过 / 0 失败`。
 `publish.ps1` 用 `Write-Host` 输出，**不进 stdout** → 必须用 `cmd` 的重定向把控制台输出落盘：
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish.ps1 -Date 2026-11-20 -SkipBuild -SkipUpload -SkipDeploy -SkipReview -NoConvert -NoHeadlines > .tmp-ts-verify.log 2>&1"
 Select-String -Path '.tmp-ts-verify.log' -Pattern '===.*===\s+\[\d{2}:\d{2}:\d{2}\]'
 ```
@@ -264,7 +264,7 @@ Expected: 结尾 `总计 35 套件：35 绿 / 0 红 / 0 崩 / 0 跳过`。
 - [ ] **Step 7: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/daily.ps1' 'tools/daily-review.ps1' 'tools/publish.ps1' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 三个 helper 的阶段标记加时间戳（定时任务台第一步）"
 ```
@@ -555,7 +555,7 @@ Expected: PASS —— `50 通过 / 0 失败`（41 条原断言 + 9 条连接断�
 - [ ] **Step 5: 确认编码**
 
 ```powershell
-$b = [System.IO.File]::ReadAllBytes('E:\voice-pilot\daily-image-site\tools\night-dashboard-state.mjs')
+$b = [System.IO.File]::ReadAllBytes('<本地路径>\tools\night-dashboard-state.mjs')
 Write-Output ("BOM=" + ($b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) + "  CR=" + ($b | Where-Object { $_ -eq 13 }).Count)
 ```
 Expected: `BOM=False  CR=0`。
@@ -563,7 +563,7 @@ Expected: `BOM=False  CR=0`。
 - [ ] **Step 6: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/night-dashboard-state.mjs' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台解析层（剥 BOM / 解析 15 节点 / 阶段耗时）"
 ```
@@ -919,7 +919,7 @@ Expected: PASS —— `105 通过 / 0 失败`。
 - [ ] **Step 5: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/night-dashboard-state.mjs' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台状态判定与问题判定"
 ```
@@ -1470,7 +1470,7 @@ spec 里举的例子值本身就该核一下（267009 当时只是随手写的�
 但它同时含**反斜杠路径**和**硬编码的 powershell.exe** → 正好是那两条扫描要拦的东西。
 
 **修法**：工程约定本来就是「**平台字面量只放 `tools/common.ps1` 一个文件**」
-（那两条扫描都**显式豁免 common.ps1** —— 它本来就住着 `'D:\daily-images'`、
+（那两条扫描都**显式豁免 common.ps1** —— 它本来就住着 `'<IMAGE_ROOT>'`、
 `'China Standard Time'`、`'powershell.exe'`）。
 → AUMID 搬进 `common.ps1` 的 `Get-ToastAumid`；`notify.ps1` 只 dot-source + 调它。
 
@@ -1583,15 +1583,15 @@ PowerShell 5.1 启动即罢工。node / cmd 不挑这个，**只有 PowerShell �
 - [ ] **Step 5: 手动起一下看看**
 
 ```powershell
-node "E:\voice-pilot\daily-image-site\tools\night-dashboard.mjs"
+node "<本地路径>\tools\night-dashboard.mjs"
 ```
-Expected: 打印 `任务台：http://127.0.0.1:8801/`，且 `E:\voice-pilot\daily-image-site\.night-dashboard-port` 里写着 `8801`。
+Expected: 打印 `任务台：http://127.0.0.1:8801/`，且 `<本地路径>\.night-dashboard-port` 里写着 `8801`。
 用 `Ctrl+C` 停掉。
 
 - [ ] **Step 6: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/night-dashboard.mjs' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台 HTTP 服务（只读接口 + 两个受控写操作）"
 ```
@@ -1758,7 +1758,7 @@ Expected: FAIL —— **17 条**新断言里，文件不存在的那几条红；
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>任务台 · 大佬请批阅</title>
+<title>任务台 · 每日图片站</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -2267,7 +2267,7 @@ Expected: PASS —— `142 通过 / 0 失败`（120 + 本组 22 条）。
 - [ ] **Step 7: 起服务看一眼**
 
 ```powershell
-node "E:\voice-pilot\daily-image-site\tools\night-dashboard.mjs"
+node "<本地路径>\tools\night-dashboard.mjs"
 ```
 浏览器打开 `http://127.0.0.1:8801/`（端口从 `.night-dashboard-port` 读）。
 确认：能看到「2026-11-20 夜间发布」、状态徽标「成功 · —」（旧日志没有时间戳，
@@ -2279,7 +2279,7 @@ node "E:\voice-pilot\daily-image-site\tools\night-dashboard.mjs"
 - [ ] **Step 8: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/dashboard-ui' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台页面（素白文档风 · 今日焦点 · 两个独立确认条）"
 ```
@@ -2551,17 +2551,17 @@ Expected: PASS —— `151 通过 / 0 失败`。
 - [ ] **Step 6: 双击路径验证（命令行等价）**
 
 ```powershell
-explorer.exe "E:\voice-pilot\daily-image-site\起任务台.cmd"
+explorer.exe "<本地路径>\起任务台.cmd"
 Start-Sleep -Seconds 4
-Get-Content 'E:\voice-pilot\daily-image-site\.night-dashboard-port'
-Invoke-WebRequest -Uri ("http://127.0.0.1:" + (Get-Content 'E:\voice-pilot\daily-image-site\.night-dashboard-port')) -UseBasicParsing | Select-Object StatusCode
+Get-Content '<本地路径>\.night-dashboard-port'
+Invoke-WebRequest -Uri ("http://127.0.0.1:" + (Get-Content '<本地路径>\.night-dashboard-port')) -UseBasicParsing | Select-Object StatusCode
 ```
 Expected: 端口文件里是一个 4 位数端口，HTTP 200。
 
 - [ ] **Step 7: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/start-dashboard.mjs' '起任务台.cmd' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台启动器（explorer.exe 脱 Job + 纯 ASCII 入口）"
 ```
@@ -2707,7 +2707,7 @@ exit 0
 - [ ] **Step 3b: 立刻补 BOM（必须在 Step 5 跑测试之前）**
 
 ```powershell
-$f = 'E:\voice-pilot\daily-image-site\tools\notify.ps1'
+$f = '<本地路径>\tools\notify.ps1'
 $txt = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
 [System.IO.File]::WriteAllText($f, $txt, (New-Object System.Text.UTF8Encoding($true)))
 $b = [System.IO.File]::ReadAllBytes($f)
@@ -2785,7 +2785,7 @@ Expected: PASS —— `159 通过 / 0 失败`。
 - [ ] **Step 6: 实跑一次 toast（弹不弹出来都行，绝不能报错）**
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File 'E:\voice-pilot\daily-image-site\tools\notify.ps1' -Title '任务台' -Body '这是一条测试通知'
+powershell -NoProfile -ExecutionPolicy Bypass -File '<本地路径>\tools\notify.ps1' -Title '任务台' -Body '这是一条测试通知'
 Write-Output ("exit=" + $LASTEXITCODE)
 ```
 
@@ -2797,7 +2797,7 @@ Expected: `exit=0`。
 - [ ] **Step 7: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/notify.ps1' 'tools/night-dashboard.mjs' 'tools/test-night-dashboard.mjs'
 git commit -m "feat: 定时任务台服务端 toast（页面关着也能收到）"
 ```
@@ -3129,14 +3129,14 @@ Expected: PASS —— `172 通过 / 0 失败`（变异脚本会还原源码）�
 
 再确认工作区干净：
 ```powershell
-git -C 'E:\voice-pilot\daily-image-site' status --short
+git -C '<本地路径>' status --short
 ```
 Expected: **空**（只有 Task 8 自己新建的那个文件是未跟踪的）。
 
 - [ ] **Step 4: 提交（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'tools/test-night-dashboard-mutate.mjs'
 git commit -m "test: 定时任务台护栏的变异体（解析层 + HTTP 层，证明有牙齿）"
 ```
@@ -3169,7 +3169,7 @@ git commit -m "test: 定时任务台护栏的变异体（解析层 + HTTP 层，
 **公开副本还没有**（已核实）→ 那边补同样这 4 行：
 
 ```powershell
-$p = 'E:\voice-pilot\daily-image-site-open\.gitignore'
+$p = '<本地路径>\.gitignore'
 $txt = [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)
 $add = "# 任务台（定时任务 GUI）的运行时文件`n.night-dashboard-port`n.night-dashboard.pid`n.night-dashboard.out.log`n.night-dashboard.err.log`n"
 if (-not $txt.Contains('.night-dashboard-port')) {
@@ -3226,7 +3226,7 @@ if (-not $txt.Contains('.night-dashboard-port')) {
 - [ ] **Step 5: 跑全量护栏（母本）**
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 node tools\run-all-tests.mjs
 ```
 Expected: `总计 35 套件：35 绿 / 0 红 / 0 崩 / 0 跳过`（34 原有常规 + 新增 `test-night-dashboard`）。
@@ -3241,7 +3241,7 @@ Expected: `总计 35 套件：35 绿 / 0 红 / 0 崩 / 0 跳过`（34 原有常�
 Task 1–8 全程只在母本提交。现在把**全部新增/改动文件**一次性同步到公开副本。
 
 ```powershell
-$src = 'E:\voice-pilot\daily-image-site'; $dst = 'E:\voice-pilot\daily-image-site-open'
+$src = '<本地路径>'; $dst = '<本地路径>'
 
 # ① 新文件：直接覆盖（公开副本里不存在，覆盖不会毁掉任何东西）
 #    ⚠️ `tools\dashboard-ui\` 是**目录** —— 公开副本里还没有（已核实），
@@ -3277,7 +3277,7 @@ foreach ($f in 'tools\night-dashboard-state.mjs','tools\night-dashboard.mjs','to
     'macOS 上没有 powershell.exe，spawn 会 ENOENT');
 
 # 追加完在**公开副本**里验一下：
-#   cd E:\voice-pilot\daily-image-site-open
+#   cd <本地路径>
 #   node tools\test-portability.mjs
 #   → 期望 **45 通过 / 0 失败**（母本也是 45 —— 两边一致）
 #
@@ -3363,7 +3363,7 @@ git commit -m "feat: 定时任务台（本地 GUI + 三个 helper 时间戳）"
 
 ```powershell
 # 母本也提交 Task 9 的文档改动
-Set-Location 'E:\voice-pilot\daily-image-site'
+Set-Location '<本地路径>'
 git add -- 'AGENTS.md' 'CHECKPOINT.md' '.gitignore'
 git commit -m "docs: 定时任务台（命令表 / 护栏表 / 现状账本）"
 ```
@@ -3385,7 +3385,7 @@ git commit -m "docs: 定时任务台（命令表 / 护栏表 / 现状账本）"
 
 ```powershell
 node .superpowers\sdd\2026-11-20-night-publish-gui\stage-part.mjs `
-  'E:\voice-pilot\daily-image-site-open' `
+  '<本地路径>' `
   '.superpowers\sdd\2026-11-20-night-publish-gui\stage-spec.txt'
 ```
 
@@ -3401,7 +3401,7 @@ node .superpowers\sdd\2026-11-20-night-publish-gui\stage-part.mjs `
 #### Step 6之二：跑公开副本的全量护栏（同步之后）
 
 ```powershell
-Set-Location 'E:\voice-pilot\daily-image-site-open'
+Set-Location '<本地路径>'
 node tools\run-all-tests.mjs
 ```
 Expected: 公开副本里那 5 套**既有**环境性失败仍在（`test-rss` / `test-rss-images` /
@@ -3411,7 +3411,7 @@ Expected: 公开副本里那 5 套**既有**环境性失败仍在（`test-rss` /
 - [ ] **Step 7: 端到端验收（只读）**
 
 ```powershell
-node "E:\voice-pilot\daily-image-site\tools\night-dashboard.mjs"
+node "<本地路径>\tools\night-dashboard.mjs"
 ```
 浏览器打开 `http://127.0.0.1:8801/`，逐项核对：
 
@@ -3427,7 +3427,7 @@ node "E:\voice-pilot\daily-image-site\tools\night-dashboard.mjs"
 
 - [ ] **Step 8: 可选 —— 开机自启（要用户同意再做）**
 
-在 `C:\Users\pstem\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\`
+在 `C:\Users\<user>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\`
 放一个**指到仓库里那个 .cmd 的快捷方式**。
 
 ⚠️ **不要把 `起任务台.cmd` 本身复制过去** —— 它里面是 `cd /d "%~dp0"`，

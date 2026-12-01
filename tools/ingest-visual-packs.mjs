@@ -2,7 +2,7 @@
 /**
  * ingest-visual-packs.mjs —— 灌「轻松一刻 / 人像美学 / 电影音乐」视觉包
  *
- * 轻松一刻 / 人像美学：读 daily.onetone.app 当日（及昨日）manifest 的站内图
+ * 轻松一刻 / 人像美学：读 example.com 当日（及昨日）manifest 的站内图
  *   （见笑 / 见她 → /img/<日期>/…webp，已过滤、已上 Cloudflare）。
  *   TG RSS 热链进不了浏览器池，不再用作图源。
  * 电影音乐：仍走 fetch-rank（猫眼/网易云/Apple 封面热链）。
@@ -11,7 +11,7 @@
  *
  *   node tools/ingest-visual-packs.mjs
  *   node tools/ingest-visual-packs.mjs --dry-run --per-tag 8
- *   node tools/ingest-visual-packs.mjs --site https://daily.onetone.app --date 2026-11-19
+ *   node tools/ingest-visual-packs.mjs --site https://example.com --date 2026-11-19
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ import { fetchRank, GROUP_LABEL } from './fetch-rank.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const MAIN_SOURCE_ID = '74d9887f-a1d4-4e26-92c2-4005e8829c21';
-const DEFAULT_SITE = 'https://daily.onetone.app';
+const DEFAULT_SITE = 'https://example.com';
 
 /** 原站 media tab → 平台标签包 */
 const SITE_TAB_TO_PACK = Object.freeze({
@@ -107,7 +107,7 @@ export function siteItemsToRaw(manifest, site, limitByTag = 200) {
       title: `${map.source} · ${date}（${images.length} 张）`,
       // 用 ?pack= 去重（normalizeUrl 会丢掉 #jianxiao，见笑/见她会撞车）
       link: `${siteBase}/${date}/?pack=${tab.key}`,
-      desc: `大佬请批阅 · ${map.source} · ${date} · 共 ${images.length} 张`.slice(0, MAX_SUMMARY),
+      desc: `每日图片站 · ${map.source} · ${date} · 共 ${images.length} 张`.slice(0, MAX_SUMMARY),
       source: map.source,
       ts: Date.parse(`${date}T12:00:00+08:00`) || Date.now(),
       imageUrl: images[0].full,

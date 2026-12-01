@@ -297,7 +297,7 @@
       "label": "轻松一刻",
       "directory": "娱乐",
       "risk": "low",
-      "desc": "轻松一刻：站内见笑精选图（大佬请批阅已过滤），不含社交热榜或生活文化稿",
+      "desc": "轻松一刻：站内见笑精选图（每日图片站已过滤），不含社交热榜或生活文化稿",
       "channels": [
         "娱乐",
         "游戏",
@@ -306,11 +306,11 @@
       "sources": [
         {
           "name": "见笑",
-          "domain": "daily.onetone.app"
+          "domain": "example.com"
         },
         {
-          "name": "大佬请批阅",
-          "domain": "daily.onetone.app"
+          "name": "每日图片站",
+          "domain": "example.com"
         }
       ]
     },
@@ -412,11 +412,11 @@
       "sources": [
         {
           "name": "见她",
-          "domain": "daily.onetone.app"
+          "domain": "example.com"
         },
         {
-          "name": "大佬请批阅",
-          "domain": "daily.onetone.app"
+          "name": "每日图片站",
+          "domain": "example.com"
         }
       ]
     },
@@ -425,16 +425,16 @@
       "label": "见闻",
       "directory": "视觉",
       "risk": "low",
-      "desc": "站内见闻精选图（大佬请批阅已过滤）：街拍、旅行与日常视觉",
+      "desc": "站内见闻精选图（每日图片站已过滤）：街拍、旅行与日常视觉",
       "channels": [],
       "sources": [
         {
           "name": "见闻",
-          "domain": "daily.onetone.app"
+          "domain": "example.com"
         },
         {
-          "name": "大佬请批阅",
-          "domain": "daily.onetone.app"
+          "name": "每日图片站",
+          "domain": "example.com"
         }
       ]
     },

@@ -25,11 +25,11 @@ function flattenHighlight(h, tab) {
 
 const h = {
   title: '见笑 · 2026-11-19（2 张）',
-  url: 'https://daily.onetone.app/2026-11-19/?pack=jianxiao',
-  image: 'https://daily.onetone.app/img/a.webp',
+  url: 'https://example.com/2026-11-19/?pack=jianxiao',
+  image: 'https://example.com/img/a.webp',
   images: [
-    { full: 'https://daily.onetone.app/img/a.webp', thumb: 'https://daily.onetone.app/img/a_t.webp' },
-    { full: 'https://daily.onetone.app/img/b.webp' },
+    { full: 'https://example.com/img/a.webp', thumb: 'https://example.com/img/a_t.webp' },
+    { full: 'https://example.com/img/b.webp' },
   ],
   issueKind: 'jianxiao',
   issueDate: '2026-11-19',

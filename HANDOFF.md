@@ -1,7 +1,7 @@
 # 交接文档：用户自建信息平台（"我的头条"）
 
 > 本文写给接手的 AI / 开发者。目标：不看历史对话也能继续推进。
-> 项目路径：`E:\voice-pilot\daily-image-site-open\`（基于开源项目 psterman/daily-image-site 改造）
+> 项目路径：`<本地路径>\`（基于开源项目 psterman/daily-image-site 改造）
 > 最后更新：2026-11-18
 
 ---
@@ -204,7 +204,7 @@ npm run db:check          # 数据模型护栏
 PowerShell 起静态服务器（保存为 .ps1 后台跑，或直接在会话内联）：
 
 ```powershell
-$root='E:\voice-pilot\daily-image-site-open'
+$root='<本地路径>'
 $l=[Net.HttpListener]::new(); $l.Prefixes.Add('http://127.0.0.1:8765/'); $l.Start()
 while($l.IsListening){
   $c=$l.GetContext(); $p=$c.Request.Url.AbsolutePath.TrimStart('/')

@@ -36,7 +36,7 @@ assert.equal(isTwitterSource(odd), false);
 assert.equal(sourceMediaKey(odd), 'note');
 assert.equal(sourcePlatformKey(odd), 'website');
 
-const sight = { name: '见闻', domain: 'daily.onetone.app', contentType: 'image' };
+const sight = { name: '见闻', domain: 'example.com', contentType: 'image' };
 assert.equal(sourceMediaKey(sight), 'image');
 
 // 「华尔街见闻」是资讯，不能因名字含「见闻」被判成图片

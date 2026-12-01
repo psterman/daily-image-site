@@ -209,7 +209,7 @@ site/portal-live-probe.html      4 项：真实 Supabase 共享池可读 / 私�
 本地静态服务器（PowerShell，正确设置 `.mjs` MIME）：
 
 ```powershell
-$root='E:\voice-pilot\daily-image-site-open'
+$root='<本地路径>'
 $l=[Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8791/'); $l.Start()
 while($l.IsListening){
   $c=$l.GetContext(); $p=$c.Request.Url.AbsolutePath.TrimStart('/')

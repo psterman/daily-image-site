@@ -117,19 +117,19 @@ console.log('\n── 子来源勾选 ──');
   check('电影含猫眼', defaultSourceNames('movie').includes('猫眼'));
   check('设计含产品经理', defaultSourceNames('design').includes('人人都是产品经理'));
   check('见笑 publisher 命中', itemMatchesSources(
-    { metadata: { publisher: '见笑' }, canonical_url: 'https://daily.onetone.app/img/2026-11-19/jianxiao/a.webp' },
+    { metadata: { publisher: '见笑' }, canonical_url: 'https://example.com/img/2026-11-19/jianxiao/a.webp' },
     ['见笑'], 'funny',
   ));
   check('见她不串到见笑勾选', !itemMatchesSources(
-    { metadata: { publisher: '见她' }, canonical_url: 'https://daily.onetone.app/img/2026-11-19/jianshe/a.webp' },
+    { metadata: { publisher: '见她' }, canonical_url: 'https://example.com/img/2026-11-19/jianshe/a.webp' },
     ['见笑'], 'funny',
   ));
   check('见她勾选命中', itemMatchesSources(
-    { metadata: { publisher: '见她' }, canonical_url: 'https://daily.onetone.app/img/2026-11-19/jianshe/a.webp' },
+    { metadata: { publisher: '见她' }, canonical_url: 'https://example.com/img/2026-11-19/jianshe/a.webp' },
     ['见她'], 'portrait',
   ));
   check('见闻勾选命中', itemMatchesSources(
-    { metadata: { publisher: '见闻' }, canonical_url: 'https://daily.onetone.app/img/2026-11-19/jianwen/a.webp' },
+    { metadata: { publisher: '见闻' }, canonical_url: 'https://example.com/img/2026-11-19/jianwen/a.webp' },
     ['见闻'], 'sight',
   ));
   // 手风琴若先截前 48 再按源滤，尾部稀有 publisher 会假「未入库」（portal CATALOG_POOL_LIMIT）
