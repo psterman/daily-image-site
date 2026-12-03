@@ -68,7 +68,7 @@ service_role / PAT         写共享池（前端无权）
 # 凭证从 .env.local 读；PAT 走 api.supabase.com，不进前端
 $pat = (Get-Content .env.local | Where-Object {$_ -like 'SUPABASE_PAT=*'}) -replace 'SUPABASE_PAT=',''
 $h = @{ Authorization="Bearer $pat"; 'Content-Type'='application/json' }
-$ref = 'efqljinkeatzpobvuouj'
+$ref = 'your-project-ref'
 
 # 每条 SQL 都要带 search_path（独立会话），否则表会误建到 public
 $sql = "set search_path to platform, public;

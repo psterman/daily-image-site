@@ -13,7 +13,7 @@ const env = Object.fromEntries(
     }),
 );
 const pat = env.SUPABASE_PAT;
-const ref = 'efqljinkeatzpobvuouj';
+const ref = env.SUPABASE_REF || 'your-project-ref';
 
 const get = await fetch(`https://api.supabase.com/v1/projects/${ref}/config/auth`, {
   headers: { Authorization: `Bearer ${pat}` },
@@ -36,12 +36,12 @@ const allow = new Set(
   'http://127.0.0.1:8791/**',
   'http://localhost:8765/**',
   'http://localhost:8791/**',
-  'https://efqljinkeatzpobvuouj.pages.dev/**',
+  'https://your-project-ref.pages.dev/**',
   'https://*.pages.dev/**',
 ].forEach((u) => allow.add(u));
 
 const body = {
-  site_url: 'https://efqljinkeatzpobvuouj.pages.dev/site/portal.html',
+  site_url: 'https://your-project-ref.pages.dev/site/portal.html',
   uri_allow_list: [...allow].join(','),
   // 生产前再关：mailer_autoconfirm: false
 };

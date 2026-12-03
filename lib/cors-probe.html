@@ -3,12 +3,12 @@
 <head><meta charset="UTF-8"><title>CORS_PROBE_PENDING</title></head>
 <body>
 <script type="module">
-const API = 'https://api.supabase.com/v1/projects/efqljinkeatzpobvuouj/database/query';
+const API = 'https://api.supabase.com/v1/projects/your-project-ref/database/query';
 const out = [];
 
 // 1) 简单 GET 探测域名可达（无需 token）
 try {
-  const r = await fetch('https://api.supabase.com/v1/projects/efqljinkeatzpobvuouj', {
+  const r = await fetch('https://api.supabase.com/v1/projects/your-project-ref', {
     headers: { Authorization: 'Bearer probe-invalid' }, mode: 'cors',
   });
   out.push('GET_HTTP=' + r.status);

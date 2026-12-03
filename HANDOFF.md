@@ -70,7 +70,7 @@
 
 ### 3.1 双云分工
 
-- **Supabase = 控制面**：Auth + PostgREST + RLS + 业务数据真源。项目 `onetone-daily`（ref `efqljinkeatzpobvuouj`），us-east-2。
+- **Supabase = 控制面**：Auth + PostgREST + RLS + 业务数据真源。项目 `your-project-slug`（ref `your-project-ref`），us-east-2。
 - **Cloudflare = 发布面**：Pages 静态站 + R2（图片/digest 快照）。还没开始接。
 
 ### 3.2 独立 `platform` schema（重要背景）
@@ -182,7 +182,7 @@ docs/newsletter-setup.md      邮件/群机器人
 3. **Telegram 适配器**：`tools/render-telegram.mjs` + `tools/send-telegram.mjs`，模式照抄 send-groupbot（业务码校验、dry-run、不自动重试）。Bot API: `https://api.telegram.org/bot<token>/sendMessage`，parse_mode=HTML。
 4. **公开页与增长闭环**：`/p/<slug>/<date>/` 或 `site/p.html?slug=&date=` 读已发布 issue；平台目录、三层关注、`reader_events`、`platform.follows`。
 5. **广告与合规**：`ad_slots/ad_creatives/ad_placements/ad_events`、`rights_complaints` 下架流程。
-6. **前端部署**：刷新 Cloudflare API token 后，把 `site/` + `lib/` 发到 Pages（`siteUrl` 已是 `https://efqljinkeatzpobvuouj.pages.dev`）。当前 token `cfoat_` 401。
+6. **前端部署**：刷新 Cloudflare API token 后，把 `site/` + `lib/` 发到 Pages（`siteUrl` 已是 `https://your-project-ref.pages.dev`）。当前 token `cfoat_` 401。
 7. **Auth 上线收尾**：关 `mailer_autoconfirm`；用真实邮箱走确认/找回；轮换已暴露 PAT/secret。
 8. **安全收尾**：删 `site/hash-probe.html`、`site/ingest-guard-probe.html` 等一次性探针。
 
@@ -228,7 +228,7 @@ while($l.IsListening){
 ```powershell
 $pat = (Get-Content .env.local | Where-Object {$_ -like 'SUPABASE_PAT=*'}) -replace 'SUPABASE_PAT=',''
 $h = @{ Authorization="Bearer $pat"; 'Content-Type'='application/json' }
-$ref='efqljinkeatzpobvuouj'
+$ref='your-project-ref'
 $sql = "set search_path to platform, public;
   insert into content_items (source_id,canonical_url,content_hash,content_type,title,summary,rights_status,language,metadata)
   values ('<主源UUID>','<url>','<fnv8>','article','<title>','<summary<=160>','unknown','zh-CN','{}'::jsonb)

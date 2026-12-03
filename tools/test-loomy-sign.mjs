@@ -138,7 +138,7 @@ const ENV = { LOOMY_ACCESS_KEY_ID: 'test-key-id', LOOMY_ACCESS_KEY_SECRET: 'test
 const MD5_OK = '54Gs1n0+8CWYC3LlbS4Aow==';
 
 function makeRequest(payload, headers = {}) {
-  return new Request('https://my.onetone.app/loomy-sign', {
+  return new Request('https://example.com/loomy-sign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Loomy-Sign': '1', ...headers },
     body: JSON.stringify(payload),
@@ -208,7 +208,7 @@ _resetRateLimit();
 // 非 POST
 {
   const res = await handleSignRequest(
-    new Request('https://my.onetone.app/loomy-sign', { method: 'GET' }),
+    new Request('https://example.com/loomy-sign', { method: 'GET' }),
     ENV,
   );
   assert.equal(res.status, 405);

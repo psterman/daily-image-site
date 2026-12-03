@@ -7,13 +7,13 @@
  * 绝不在这里放 service_role / secret key / PAT。
  *
  * 部署到真实环境时，把下面三个值改成你的项目值即可。
- * 当前填的是本项目已部署的 Supabase 实例（onetone-daily / platform schema）。
+ * 当前填的是本项目已部署的 Supabase 实例（your-project-slug / platform schema）。
  */
 export const SB_CONFIG = {
-  url: 'https://efqljinkeatzpobvuouj.supabase.co',
-  key: 'sb_publishable_IOwVQqr7oTB2mYYWJw9k0g_YksWTtKU',
+  url: 'https://your-project-ref.supabase.co',
+  key: 'sb_publishable_your_publishable_key',
   schema: 'platform',
-  siteUrl: 'https://efqljinkeatzpobvuouj.pages.dev',
+  siteUrl: 'https://your-project-ref.pages.dev',
 };
 
 /** 会话持久化用的 localStorage key */
